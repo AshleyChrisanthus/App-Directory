@@ -1,4 +1,5 @@
-export type ThemeMode = 'dark' | 'light';
+export type ResolvedThemePolarity = 'dark' | 'light';
+export type ThemeMode = 'dark' | 'light' | 'responsive-ui';
 
 export interface ThemeColors {
   [cssVar: string]: string;

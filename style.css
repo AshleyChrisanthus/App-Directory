@@ -614,10 +614,14 @@ body {
 }
 
 /* Theme toggle icon visibility */
+.icon-responsive { display: none; }
 [data-theme="light"] .icon-sun { display: none; }
 [data-theme="light"] .icon-moon { display: block; }
 [data-theme="dark"] .icon-sun { display: block; }
 [data-theme="dark"] .icon-moon { display: none; }
+html[data-mode="responsive-ui"] #themeToggle .icon-sun,
+html[data-mode="responsive-ui"] #themeToggle .icon-moon { display: none; }
+html[data-mode="responsive-ui"] #themeToggle .icon-responsive { display: block; }
 
 /* ========================================
    Toolbar
@@ -7174,4 +7178,730 @@ body.app-is-locked > *:not(#appLockOverlay) {
 
 
 
+
+
+/* ==========================================================================
+   Responsive UI Mode â€” Painterly Sky, Squircle Radii & Frosted Glass
+   Scoped strictly to html[data-mode="responsive-ui"]
+   ========================================================================== */
+
+html[data-mode="responsive-ui"] {
+  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', sans-serif;
+  --radius: 28px;
+  --radius-sm: 14px;
+}
+
+html[data-mode="responsive-ui"] body {
+  background: transparent !important;
+  color: var(--text-primary);
+}
+
+/* Living Atmosphere Canvas */
+.rui-atmosphere {
+  position: fixed;
+  inset: 0;
+  z-index: -10;
+  pointer-events: none;
+  overflow: hidden;
+  user-select: none;
+}
+
+.rui-sky-layer {
+  position: absolute;
+  inset: 0;
+  transition: all 1s ease-out;
+}
+
+.rui-sun-glow {
+  position: absolute;
+  width: 560px;
+  height: 560px;
+  border-radius: 9999px;
+  filter: blur(130px);
+  transition: all 1s ease-out;
+}
+
+.rui-cloud {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(110px);
+}
+
+.rui-cloud-1 {
+  top: -6rem;
+  left: -6rem;
+  width: 70vw;
+  height: 48vh;
+}
+
+.rui-cloud-2 {
+  top: 22%;
+  right: -6rem;
+  width: 60vw;
+  height: 44vh;
+  filter: blur(120px);
+}
+
+.rui-stars-layer,
+.rui-rain-layer,
+.rui-snow-layer,
+.rui-grain-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.rui-star {
+  position: absolute;
+  border-radius: 9999px;
+  background: #ffffff;
+}
+
+.rui-rain-layer { opacity: 0.45; }
+.rui-rain-drop {
+  position: absolute;
+  width: 1px;
+  height: 56px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.6);
+}
+
+.rui-snow-layer { opacity: 0.7; }
+.rui-snow-flake {
+  position: absolute;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.85);
+  filter: blur(0.5px);
+}
+
+.rui-grain-svg {
+  opacity: 0.03;
+  mix-blend-mode: overlay;
+}
+
+/* Signature Frosted Surfaces */
+html[data-mode="responsive-ui"] .rui-card,
+html[data-mode="responsive-ui"] .card,
+html[data-mode="responsive-ui"] .folders-sidebar {
+  background: rgba(255, 255, 255, 0.68);
+  backdrop-filter: blur(24px) saturate(150%);
+  -webkit-backdrop-filter: blur(24px) saturate(150%);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow: 0 12px 36px rgba(15, 23, 42, 0.08);
+}
+
+html[data-mode="responsive-ui"][data-theme="dark"] .rui-card,
+html[data-mode="responsive-ui"][data-theme="dark"] .card,
+html[data-mode="responsive-ui"][data-theme="dark"] .folders-sidebar {
+  background: rgba(15, 23, 42, 0.58);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.36);
+}
+
+html[data-mode="responsive-ui"] .card {
+  border-radius: 28px;
+}
+
+html[data-mode="responsive-ui"] .folders-sidebar {
+  border-radius: 24px;
+  margin-top: 12px;
+}
+
+/* Pills & Floating Header Chrome */
+html[data-mode="responsive-ui"] .rui-pill {
+  background: rgba(255, 255, 255, 0.56);
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+}
+
+html[data-mode="responsive-ui"][data-theme="dark"] .rui-pill {
+  background: rgba(15, 23, 42, 0.52);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
+}
+
+html[data-mode="responsive-ui"] .top-nav-wrapper {
+  max-width: var(--max-width);
+  margin: 10px auto 0;
+  width: calc(100% - 24px);
+  border-radius: 28px;
+  background: rgba(255, 255, 255, 0.56);
+  backdrop-filter: blur(24px) saturate(150%);
+  -webkit-backdrop-filter: blur(24px) saturate(150%);
+  border: 1px solid rgba(255, 255, 255, 0.68);
+  box-shadow: 0 8px 28px rgba(15, 23, 42, 0.08);
+}
+
+html[data-mode="responsive-ui"][data-theme="dark"] .top-nav-wrapper {
+  background: rgba(15, 23, 42, 0.54);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.34);
+}
+
+html[data-mode="responsive-ui"] .top-nav-wrapper.is-scrolled {
+  left: 50%;
+  right: auto;
+  transform: translate(-50%, -115%);
+}
+
+html[data-mode="responsive-ui"] .top-nav-wrapper.is-scrolled.is-revealed {
+  transform: translate(-50%, 0);
+}
+
+/* Search, Capsule Buttons & Toasts */
+html[data-mode="responsive-ui"] .search-box {
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.52);
+  border: 1px solid rgba(255, 255, 255, 0.68);
+}
+
+html[data-mode="responsive-ui"][data-theme="dark"] .search-box {
+  background: rgba(15, 23, 42, 0.48);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+html[data-mode="responsive-ui"] .btn {
+  border-radius: 9999px;
+}
+
+html[data-mode="responsive-ui"] .toast {
+  border-radius: 9999px;
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+}
+
+/* Floating Sheets & Modals */
+html[data-mode="responsive-ui"] .modal-backdrop {
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+html[data-mode="responsive-ui"] .rui-sheet,
+html[data-mode="responsive-ui"] .modal {
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(36px) saturate(160%);
+  -webkit-backdrop-filter: blur(36px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.82);
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.18);
+  border-radius: 32px;
+}
+
+html[data-mode="responsive-ui"][data-theme="dark"] .rui-sheet,
+html[data-mode="responsive-ui"][data-theme="dark"] .modal {
+  background: rgba(15, 21, 35, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.55);
+}
+
+/* Header Weather Pill & Forecast Popover */
+.rui-weather-pill-host {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.rui-weather-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 9999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: transform 0.18s ease;
+}
+
+.rui-weather-pill:hover {
+  transform: scale(1.02);
+}
+
+.rui-weather-temp {
+  font-variant-numeric: tabular-nums;
+}
+
+.rui-weather-city {
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+@media (max-width: 900px) {
+  .rui-weather-city {
+    display: none;
+  }
+}
+
+.rui-weather-popover {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  width: 310px;
+  padding: 18px;
+  border-radius: 28px;
+  z-index: 200;
+  text-align: left;
+}
+
+.rui-popover-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.rui-popover-loc {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-primary);
+}
+
+.rui-loc-badge {
+  font-size: 0.65rem;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-weight: 600;
+  text-transform: none;
+}
+
+.rui-popover-icon-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 9999px;
+  font-size: 0.85rem;
+}
+
+.rui-popover-icon-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.rui-popover-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.rui-popover-big-temp {
+  font-size: 2.35rem;
+  font-weight: 300;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.rui-popover-cond {
+  font-size: 0.8rem;
+  font-weight: 500;
+  margin-top: 6px;
+  color: var(--text-primary);
+}
+
+.rui-popover-hl {
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.rui-popover-glyph-box {
+  padding: 12px;
+  border-radius: 18px;
+  background: var(--bg-hover);
+  border: 1px solid var(--border-light);
+}
+
+.rui-popover-metrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-light);
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+}
+
+.rui-popover-hourly {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-light);
+}
+
+.rui-hour-chip {
+  flex: 0 0 auto;
+  min-width: 46px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 16px;
+  background: var(--bg-hover);
+}
+
+.rui-hour-chip small {
+  font-size: 0.65rem;
+  color: var(--text-secondary);
+}
+
+.rui-hour-chip strong {
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.rui-popover-sky {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-light);
+}
+
+.rui-popover-sky-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.68rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+  margin-bottom: 6px;
+}
+
+.rui-link-btn {
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font-size: 0.68rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Ambient Clock & Sky Banner */
+.rui-ambient-banner {
+  border-radius: 28px;
+  padding: 14px 20px;
+  margin-bottom: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rui-ambient-clock {
+  display: flex;
+  flex-direction: column;
+  font-variant-numeric: tabular-nums;
+}
+
+.rui-ambient-day {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.rui-ambient-time {
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.rui-ambient-weather {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.rui-ambient-meta {
+  display: flex;
+  flex-direction: column;
+  text-align: right;
+}
+
+.rui-ambient-meta strong {
+  font-size: 0.8rem;
+  color: var(--text-primary);
+}
+
+.rui-ambient-meta small {
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+}
+
+.rui-ambient-temp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 16px;
+  background: var(--bg-hover);
+  border: 1px solid var(--border-light);
+  font-size: 1.05rem;
+  font-weight: 300;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Theme Modal 3-Way Appearance Switcher & Settings Panel */
+.rui-mode-switcher {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  padding: 12px 24px;
+  border-bottom: 1px solid var(--border-light);
+  background: color-mix(in srgb, var(--bg-secondary) 65%, transparent);
+}
+
+.rui-mode-btn {
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border-light);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.rui-mode-btn:hover {
+  color: var(--text-primary);
+}
+
+.rui-mode-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.rui-settings-panel {
+  border: 1px solid var(--border-light);
+  border-radius: 20px;
+  padding: 16px;
+  background: var(--bg-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.rui-settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rui-settings-title {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.rui-settings-sub {
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+}
+
+.rui-settings-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rui-settings-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rui-settings-label {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+}
+
+.rui-settings-active-loc {
+  font-size: 0.72rem;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.rui-segmented-two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.rui-seg-btn,
+.rui-sky-btn {
+  padding: 7px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border-light);
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.rui-seg-btn.active,
+.rui-sky-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.rui-sky-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.rui-city-search-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rui-city-input {
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--input-border);
+  background: var(--input-bg);
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  outline: none;
+}
+
+.rui-city-input:focus {
+  border-color: var(--accent);
+}
+
+.rui-city-results {
+  border: 1px solid var(--border-light);
+  border-radius: 12px;
+  background: var(--bg-primary);
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.rui-city-status {
+  padding: 8px 12px;
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
+.rui-city-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border: none;
+  border-bottom: 1px solid var(--border-light);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.76rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rui-city-option:last-child {
+  border-bottom: none;
+}
+
+.rui-city-option:hover {
+  background: var(--bg-hover);
+}
+
+.rui-city-option small {
+  font-size: 0.68rem;
+  color: var(--text-secondary);
+}
+
+.rui-toggle-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rui-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border-light);
+  background: var(--bg-primary);
+  font-size: 0.78rem;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.rui-toggle-row input {
+  accent-color: var(--accent);
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+}
+
+@keyframes ruiRainFall {
+  0% { transform: translate3d(0, -10vh, 0) rotate(10deg); opacity: 0; }
+  20% { opacity: 0.45; }
+  100% { transform: translate3d(-4vw, 110vh, 0) rotate(10deg); opacity: 0; }
+}
+.rui-animate-rain { animation: ruiRainFall 1.15s linear infinite; }
+
+@keyframes ruiSnowDrift {
+  0% { transform: translate3d(0, -5vh, 0); opacity: 0; }
+  20% { opacity: 0.7; }
+  100% { transform: translate3d(6vw, 105vh, 0); opacity: 0; }
+}
+.rui-animate-snow { animation: ruiSnowDrift 7s linear infinite; }
+
+@keyframes ruiCloudDrift {
+  0%, 100% { transform: translate3d(-2%, 0, 0) scale(1); }
+  50% { transform: translate3d(3%, -1%, 0) scale(1.04); }
+}
+.rui-animate-cloud-drift { animation: ruiCloudDrift 28s ease-in-out infinite; }
+
+@keyframes ruiStarTwinkle {
+  0%, 100% { opacity: 0.25; }
+  50% { opacity: 0.85; }
+}
+.rui-animate-star { animation: ruiStarTwinkle 4.5s ease-in-out infinite; }
+
+@keyframes ruiFadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.rui-animate-fade-in { animation: ruiFadeIn 0.22s ease-out both; }
+
+.rui-no-scrollbar::-webkit-scrollbar { display: none; }
+.rui-no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
 

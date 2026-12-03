@@ -1,4 +1,4 @@
-import type { ThemePreset, ThemeMode } from '../../types';
+import type { ThemePreset, ThemeMode, ResolvedThemePolarity } from '../../types';
 import {
   THEME_KEY,
   ACTIVE_PRESET_KEY,
@@ -9,6 +9,14 @@ import { state } from '../../core/state';
 import { notifyOtherTabs } from '../../core/storage';
 import { escapeHtml, showToast } from '../../utils/dom';
 import { THEME_PRESETS } from './presets';
+import {
+  calculateSolarTimeOfDay,
+  getResponsiveSurfaceTokens,
+  getSkyPolarity,
+  loadCachedWeather,
+  loadResponsiveUiConfig,
+} from '../../responsive-ui/atmosphereService';
+import { responsiveUiController } from '../../responsive-ui/controller';
 
 export function hexToRgb(hex?: string | null): { r: number; g: number; b: number } | null {
   if (!hex) return null;
@@ -99,7 +107,47 @@ export function clearCustomThemeProperties(): void {
   ].forEach(prop => root.style.removeProperty(prop));
 }
 
-export function applyPresetPaletteForMode(mode: 'dark' | 'light'): void {
+export function getStoredThemeMode(): ThemeMode {
+  try {
+    const saved = localStorage.getItem(THEME_KEY);
+    if (saved === 'light' || saved === 'dark' || saved === 'responsive-ui') {
+      return saved;
+    }
+  } catch {}
+  return 'dark';
+}
+
+export function resolveThemePolarity(mode: ThemeMode): ResolvedThemePolarity {
+  if (mode === 'light' || mode === 'dark') return mode;
+  const cfg = loadResponsiveUiConfig();
+  if (cfg.skyOverride !== 'auto') {
+    return getSkyPolarity(cfg.skyOverride);
+  }
+  return getSkyPolarity(calculateSolarTimeOfDay(loadCachedWeather()));
+}
+
+export function applyResponsiveUiPalette(polarity: ResolvedThemePolarity): void {
+  clearCustomThemeProperties();
+  applyCustomThemeProperties(getResponsiveSurfaceTokens(polarity));
+  try {
+    const raw = localStorage.getItem(CUSTOM_THEME_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        const overrides = parsed[polarity] || parsed;
+        if (overrides && typeof overrides === 'object') {
+          applyCustomThemeProperties(overrides);
+        }
+      }
+    }
+  } catch (_) {}
+}
+
+export function applyPresetPaletteForMode(mode: ThemeMode): void {
+  if (mode === 'responsive-ui') {
+    applyResponsiveUiPalette(resolveThemePolarity('responsive-ui'));
+    return;
+  }
   const preset = getActivePreset();
   const colors = preset[mode] || preset.dark;
   clearCustomThemeProperties();
@@ -120,12 +168,66 @@ export function applyPresetPaletteForMode(mode: 'dark' | 'light'): void {
   } catch (_) {}
 }
 
-export function initTheme(onThemeChanged?: () => void): void {
-  const saved = localStorage.getItem(THEME_KEY);
-  const theme = (saved as 'dark' | 'light') || 'dark';
-  document.documentElement.setAttribute('data-theme', theme);
+function syncModeSwitcherUI(): void {
+  const activeMode = getStoredThemeMode();
+  const switcher = document.getElementById('themeModeSwitcher');
+  if (switcher) {
+    switcher.querySelectorAll<HTMLButtonElement>('[data-theme-mode]').forEach((btn) => {
+      const isMatch = btn.dataset.themeMode === activeMode;
+      btn.classList.toggle('active', isMatch);
+      btn.setAttribute('aria-pressed', String(isMatch));
+    });
+  }
+  const palettesHint = document.querySelector('#palettesTab > .theme-hint') as HTMLElement | null;
+  const palettesGrid = document.getElementById('presetPalettesGrid');
+  if (palettesHint) {
+    palettesHint.style.display = activeMode === 'responsive-ui' ? 'none' : '';
+  }
+  if (palettesGrid) {
+    palettesGrid.style.display = activeMode === 'responsive-ui' ? 'none' : '';
+  }
+  responsiveUiController.renderSettingsPanel('ruiSettingsContainer');
+}
 
-  applyPresetPaletteForMode(theme);
+export function setThemeMode(mode: ThemeMode, onThemeChanged?: () => void): ThemeMode {
+  localStorage.setItem(THEME_KEY, mode);
+  const root = document.documentElement;
+  if (mode === 'responsive-ui') {
+    const polarity = resolveThemePolarity('responsive-ui');
+    root.setAttribute('data-mode', 'responsive-ui');
+    root.setAttribute('data-theme', polarity);
+    applyResponsiveUiPalette(polarity);
+    responsiveUiController.setActive(true);
+  } else {
+    root.removeAttribute('data-mode');
+    root.setAttribute('data-theme', mode);
+    responsiveUiController.setActive(false);
+    applyPresetPaletteForMode(mode);
+  }
+
+  syncColorPickersFromDOM();
+  renderPresetPalettes();
+  syncModeSwitcherUI();
+  notifyOtherTabs('SYNC_THEME');
+  if (onThemeChanged) onThemeChanged();
+  return mode;
+}
+
+export function initTheme(onThemeChanged?: () => void): void {
+  const theme = getStoredThemeMode();
+  const root = document.documentElement;
+  if (theme === 'responsive-ui') {
+    const polarity = resolveThemePolarity('responsive-ui');
+    root.setAttribute('data-mode', 'responsive-ui');
+    root.setAttribute('data-theme', polarity);
+    applyResponsiveUiPalette(polarity);
+    responsiveUiController.setActive(true);
+  } else {
+    root.removeAttribute('data-mode');
+    root.setAttribute('data-theme', theme);
+    responsiveUiController.setActive(false);
+    applyPresetPaletteForMode(theme);
+  }
 
   try {
     const catCols = localStorage.getItem(CAT_COLORS_KEY);
@@ -136,26 +238,27 @@ export function initTheme(onThemeChanged?: () => void): void {
     state.categoryColors = {};
   }
 
+  syncModeSwitcherUI();
   if (onThemeChanged) onThemeChanged();
 }
 
 export function toggleTheme(onThemeChanged?: () => void): void {
   const current = document.documentElement.getAttribute('data-theme');
-  const next = current === 'dark' ? 'light' : 'dark';
-  document.documentElement.setAttribute('data-theme', next);
-  localStorage.setItem(THEME_KEY, next);
+  const next: ResolvedThemePolarity = current === 'dark' ? 'light' : 'dark';
+  setThemeMode(next, onThemeChanged);
+}
 
-  applyPresetPaletteForMode(next);
-  syncColorPickersFromDOM();
-  renderPresetPalettes();
-  notifyOtherTabs('SYNC_THEME');
-  if (onThemeChanged) onThemeChanged();
+export function cycleTheme(onThemeChanged?: () => void): ThemeMode {
+  const current = getStoredThemeMode();
+  const next: ThemeMode =
+    current === 'dark' ? 'light' : current === 'light' ? 'responsive-ui' : 'dark';
+  return setThemeMode(next, onThemeChanged);
 }
 
 export function renderPresetPalettes(): void {
   const presetPalettesGrid = document.getElementById('presetPalettesGrid');
   if (!presetPalettesGrid) return;
-  const currentMode = (document.documentElement.getAttribute('data-theme') || 'dark') as 'dark' | 'light';
+  const currentMode = resolveThemePolarity(getStoredThemeMode());
   const activePreset = getActivePreset();
   presetPalettesGrid.innerHTML = '';
 
@@ -181,7 +284,7 @@ export function renderPresetPalettes(): void {
 
 export function applyPreset(preset: ThemePreset, onThemeChanged?: () => void): void {
   localStorage.setItem(ACTIVE_PRESET_KEY, preset.id);
-  const currentMode = (document.documentElement.getAttribute('data-theme') || 'dark') as 'dark' | 'light';
+  const currentMode = getStoredThemeMode();
   applyPresetPaletteForMode(currentMode);
   syncColorPickersFromDOM();
   renderPresetPalettes();
@@ -300,7 +403,7 @@ export function resetAllThemeToDefault(onThemeChanged?: () => void): void {
   state.categoryColors = {};
   clearCustomThemeProperties();
 
-  const currentMode = (document.documentElement.getAttribute('data-theme') || 'dark') as 'dark' | 'light';
+  const currentMode = getStoredThemeMode();
   applyPresetPaletteForMode(currentMode);
   syncColorPickersFromDOM();
   renderPresetPalettes();
@@ -346,7 +449,7 @@ export function autoColorizeCategories(onThemeChanged?: () => void): void {
 
 export function exportThemeJson(): void {
   const config = {
-    theme: document.documentElement.getAttribute('data-theme') || 'dark',
+    theme: getStoredThemeMode(),
     activePreset: localStorage.getItem(ACTIVE_PRESET_KEY) || 'default',
     customColors: state.customThemeColors,
     categoryColors: state.categoryColors
@@ -364,8 +467,7 @@ export function importThemeJson(onThemeChanged?: () => void): void {
   }
   try {
     const config = JSON.parse(textarea.value.trim());
-    if (config.theme && (config.theme === 'dark' || config.theme === 'light')) {
-      document.documentElement.setAttribute('data-theme', config.theme);
+    if (config.theme && (config.theme === 'dark' || config.theme === 'light' || config.theme === 'responsive-ui')) {
       localStorage.setItem(THEME_KEY, config.theme);
     }
     if (config.activePreset && typeof config.activePreset === 'string') {
@@ -380,10 +482,11 @@ export function importThemeJson(onThemeChanged?: () => void): void {
       state.categoryColors = config.categoryColors;
       localStorage.setItem(CAT_COLORS_KEY, JSON.stringify(state.categoryColors));
     }
-    const currentMode = (document.documentElement.getAttribute('data-theme') || 'dark') as 'dark' | 'light';
-    applyPresetPaletteForMode(currentMode);
-    if (state.customThemeColors && state.customThemeColors[currentMode]) {
-      applyCustomThemeProperties(state.customThemeColors[currentMode]);
+    const nextMode = getStoredThemeMode();
+    setThemeMode(nextMode);
+    const polarity = resolveThemePolarity(nextMode);
+    if (state.customThemeColors && state.customThemeColors[polarity]) {
+      applyCustomThemeProperties(state.customThemeColors[polarity]);
     }
     syncColorPickersFromDOM();
     renderPresetPalettes();
@@ -398,6 +501,7 @@ export function importThemeJson(onThemeChanged?: () => void): void {
 }
 
 export function openThemeModal(): void {
+  syncModeSwitcherUI();
   renderPresetPalettes();
   syncColorPickersFromDOM();
   renderCategoryColorsList();

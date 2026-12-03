@@ -7,7 +7,9 @@ import { isUserCollectionId } from './utils/collections';
 // Theme & Navigation
 import {
   initTheme,
-  toggleTheme,
+  cycleTheme,
+  setThemeMode,
+  applyResponsiveUiPalette,
   openThemeModal,
   closeThemeModal,
   syncColorPickersFromDOM,
@@ -18,6 +20,9 @@ import {
   exportThemeJson,
   importThemeJson
 } from './modules/theme/theme';
+import type { ThemeMode } from './types';
+import { responsiveUiController } from './responsive-ui/controller';
+import { RESPONSIVE_UI_CONFIG_KEY } from './responsive-ui/atmosphereService';
 import { initTopNavReveal } from './modules/navigation/top-nav';
 
 // Bookmarks
@@ -288,7 +293,7 @@ function handleOpenHealthModal(): void {
 // Command Palette Callbacks
 const paletteCallbacks: CommandPaletteCallbacks = {
   openAddModal: () => openModal(),
-  toggleTheme: () => toggleTheme(render),
+  toggleTheme: () => cycleTheme(render),
   openThemeModal: () => openThemeModal(),
   refreshAllIcons: () => refreshAllIcons(render),
   openHealthModal: () => handleOpenHealthModal(),
@@ -733,7 +738,13 @@ if (insightsCloseBtn) {
 }
 
 // Theme & Settings
-if (themeToggle) themeToggle.addEventListener('click', () => toggleTheme(render));
+if (themeToggle) themeToggle.addEventListener('click', () => cycleTheme(render));
+document.querySelectorAll<HTMLButtonElement>('#themeModeSwitcher [data-theme-mode]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const mode = btn.dataset.themeMode as ThemeMode | undefined;
+    if (mode) setThemeMode(mode, render);
+  });
+});
 if (themeCustomizerBtn) themeCustomizerBtn.addEventListener('click', openThemeModal);
 const settingsBtn = document.getElementById('settingsBtn');
 if (settingsBtn) settingsBtn.addEventListener('click', () => openSettingsModal('ai'));
@@ -1558,6 +1569,14 @@ function initMobileSwipeFolderGesture(): void {
 
 // ── Initialize App ───────────────────────────────────────
 async function init(): Promise<void> {
+  responsiveUiController.init({
+    onPolarityChange: (polarity) => {
+      applyResponsiveUiPalette(polarity);
+      syncColorPickersFromDOM();
+      renderCardsOnly();
+    },
+    onOpenSettings: openThemeModal
+  });
   initTheme();
   initSidebar();
   updateModeToggleUI();
@@ -1626,7 +1645,8 @@ async function init(): Promise<void> {
       e.key === 'appDirectory_theme' ||
       e.key === 'appDirectory_activePreset' ||
       e.key === 'appDirectory_customTheme' ||
-      e.key === 'appDirectory_categoryColors'
+      e.key === 'appDirectory_categoryColors' ||
+      e.key === RESPONSIVE_UI_CONFIG_KEY
     ) {
       syncThemeFromExternal();
     }

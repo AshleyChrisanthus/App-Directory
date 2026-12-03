@@ -881,6 +881,943 @@
     }
   ];
 
+  // src/responsive-ui/atmosphereService.ts
+  var RESPONSIVE_UI_CONFIG_KEY = "responsive_ui_config_v1";
+  var RESPONSIVE_UI_WEATHER_CACHE_KEY = "responsive_ui_weather_cache_v1";
+  var DEFAULT_RESPONSIVE_UI_CONFIG = {
+    locationMode: "auto",
+    manualLocation: null,
+    skyOverride: "auto",
+    weatherEffects: true,
+    showWeatherPill: true,
+    showAmbientHeader: false
+  };
+  var SKY_PALETTES = {
+    dawn: {
+      baseGradient: "linear-gradient(170deg, #5b6884 0%, #8e8fa8 48%, #e2cfc4 100%)",
+      horizonGlow: "radial-gradient(ellipse 85% 45% at 50% 95%, rgba(245, 198, 170, 0.55), transparent 72%)",
+      cloudTint: "rgba(255, 240, 234, 0.24)",
+      sunGlow: "rgba(255, 200, 145, 0.28)",
+      sunPosition: { top: "44%", right: "20%" }
+    },
+    day: {
+      baseGradient: "linear-gradient(175deg, #5d95ce 0%, #8ebde4 52%, #dceaf7 100%)",
+      horizonGlow: "radial-gradient(ellipse 90% 45% at 50% 95%, rgba(255, 250, 240, 0.5), transparent 75%)",
+      cloudTint: "rgba(255, 255, 255, 0.28)",
+      sunGlow: "rgba(255, 246, 205, 0.38)",
+      sunPosition: { top: "12%", right: "24%" }
+    },
+    goldenHour: {
+      baseGradient: "linear-gradient(172deg, #4b5d7a 0%, #98868f 44%, #dfb687 100%)",
+      horizonGlow: "radial-gradient(ellipse 90% 50% at 45% 96%, rgba(244, 177, 112, 0.55), transparent 72%)",
+      cloudTint: "rgba(255, 224, 189, 0.24)",
+      sunGlow: "rgba(248, 178, 108, 0.38)",
+      sunPosition: { top: "38%", right: "26%" }
+    },
+    dusk: {
+      baseGradient: "linear-gradient(174deg, #4e6987 0%, #7f93a8 50%, #cbb796 100%)",
+      horizonGlow: "radial-gradient(ellipse 90% 48% at 55% 96%, rgba(219, 189, 140, 0.55), transparent 74%)",
+      cloudTint: "rgba(245, 236, 222, 0.2)",
+      sunGlow: "rgba(232, 192, 138, 0.3)",
+      sunPosition: { top: "42%", right: "28%" }
+    },
+    night: {
+      baseGradient: "linear-gradient(175deg, #090f1d 0%, #132038 52%, #1f304c 100%)",
+      horizonGlow: "radial-gradient(ellipse 90% 45% at 50% 98%, rgba(56, 86, 130, 0.35), transparent 75%)",
+      cloudTint: "rgba(148, 173, 212, 0.1)",
+      sunGlow: "rgba(186, 210, 245, 0.14)",
+      sunPosition: { top: "14%", right: "18%" }
+    }
+  };
+  var DEFAULT_WEATHER = {
+    temperature: 22,
+    conditionCode: 2,
+    conditionText: "Partly cloudy",
+    isDay: true,
+    high: 25,
+    low: 15,
+    humidity: 62,
+    windSpeed: 14,
+    city: "Melbourne",
+    hourly: [
+      { time: "Now", temp: 22, code: 2, isDay: true },
+      { time: "1 PM", temp: 23, code: 2, isDay: true },
+      { time: "2 PM", temp: 24, code: 1, isDay: true },
+      { time: "3 PM", temp: 25, code: 1, isDay: true },
+      { time: "4 PM", temp: 24, code: 2, isDay: true },
+      { time: "5 PM", temp: 22, code: 2, isDay: true },
+      { time: "6 PM", temp: 20, code: 1, isDay: false }
+    ]
+  };
+  function loadResponsiveUiConfig() {
+    try {
+      if (typeof localStorage === "undefined") return { ...DEFAULT_RESPONSIVE_UI_CONFIG };
+      const raw = localStorage.getItem(RESPONSIVE_UI_CONFIG_KEY);
+      if (!raw) return { ...DEFAULT_RESPONSIVE_UI_CONFIG };
+      const parsed = JSON.parse(raw);
+      return {
+        ...DEFAULT_RESPONSIVE_UI_CONFIG,
+        ...parsed,
+        manualLocation: parsed.manualLocation && typeof parsed.manualLocation.lat === "number" && typeof parsed.manualLocation.lon === "number" && typeof parsed.manualLocation.name === "string" ? parsed.manualLocation : null
+      };
+    } catch {
+      return { ...DEFAULT_RESPONSIVE_UI_CONFIG };
+    }
+  }
+  function saveResponsiveUiConfig(config) {
+    try {
+      if (typeof localStorage !== "undefined") {
+        localStorage.setItem(RESPONSIVE_UI_CONFIG_KEY, JSON.stringify(config));
+      }
+    } catch {
+    }
+  }
+  function loadCachedWeather() {
+    try {
+      if (typeof localStorage === "undefined") return null;
+      const raw = localStorage.getItem(RESPONSIVE_UI_WEATHER_CACHE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (typeof parsed.temperature !== "number") return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+  function saveCachedWeather(weather) {
+    try {
+      if (typeof localStorage !== "undefined") {
+        localStorage.setItem(RESPONSIVE_UI_WEATHER_CACHE_KEY, JSON.stringify(weather));
+      }
+    } catch {
+    }
+  }
+  function calculateFallbackTimeOfDay(date = /* @__PURE__ */ new Date()) {
+    const time = date.getHours() + date.getMinutes() / 60;
+    if (time >= 5 && time < 7.5) return "dawn";
+    if (time >= 7.5 && time < 16.5) return "day";
+    if (time >= 16.5 && time < 18.5) return "goldenHour";
+    if (time >= 18.5 && time < 20.5) return "dusk";
+    return "night";
+  }
+  function parseIsoMinutesOfDay(iso) {
+    if (!iso || typeof iso !== "string") return null;
+    const match = iso.match(/T(\d{2}):(\d{2})/);
+    if (!match) return null;
+    const hours = Number(match[1]);
+    const minutes = Number(match[2]);
+    if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return null;
+    return hours * 60 + minutes;
+  }
+  function calculateSolarTimeOfDay(weather, now = /* @__PURE__ */ new Date()) {
+    const sunriseMins = parseIsoMinutesOfDay(weather?.sunriseIso);
+    const sunsetMins = parseIsoMinutesOfDay(weather?.sunsetIso);
+    if (sunriseMins !== null && sunsetMins !== null && typeof weather?.utcOffsetSeconds === "number" && Number.isFinite(weather.utcOffsetSeconds)) {
+      const shifted = new Date(now.getTime() + weather.utcOffsetSeconds * 1e3);
+      const nowMins = shifted.getUTCHours() * 60 + shifted.getUTCMinutes();
+      if (nowMins >= sunriseMins - 45 && nowMins < sunriseMins + 60) return "dawn";
+      if (nowMins >= sunriseMins + 60 && nowMins < sunsetMins - 90) return "day";
+      if (nowMins >= sunsetMins - 90 && nowMins < sunsetMins + 15) return "goldenHour";
+      if (nowMins >= sunsetMins + 15 && nowMins < sunsetMins + 75) return "dusk";
+      return "night";
+    }
+    return calculateFallbackTimeOfDay(now);
+  }
+  function getSkyPolarity(timeOfDay) {
+    return timeOfDay === "night" ? "dark" : "light";
+  }
+  function getTimeOfDayLabel(timeOfDay) {
+    switch (timeOfDay) {
+      case "dawn":
+        return "Dawn";
+      case "day":
+        return "Daylight";
+      case "goldenHour":
+        return "Golden Hour";
+      case "dusk":
+        return "Dusk";
+      case "night":
+        return "Night";
+    }
+  }
+  function getWeatherConditionText(code) {
+    switch (code) {
+      case 0:
+        return "Clear sky";
+      case 1:
+        return "Mainly clear";
+      case 2:
+        return "Partly cloudy";
+      case 3:
+        return "Overcast";
+      case 45:
+      case 48:
+        return "Fog & mist";
+      case 51:
+      case 53:
+      case 55:
+        return "Light drizzle";
+      case 61:
+      case 63:
+        return "Moderate rain";
+      case 65:
+        return "Heavy rain";
+      case 80:
+      case 81:
+      case 82:
+        return "Rain showers";
+      case 71:
+      case 73:
+      case 75:
+      case 85:
+      case 86:
+        return "Snowfall";
+      case 95:
+      case 96:
+      case 99:
+        return "Thunderstorm";
+      default:
+        return "Fair weather";
+    }
+  }
+  function formatLocationLabel(loc) {
+    return [loc.name, loc.region, loc.country].filter(Boolean).join(", ");
+  }
+  function getLocationLocalTimeLabel(utcOffsetSeconds, now = /* @__PURE__ */ new Date()) {
+    if (typeof utcOffsetSeconds === "number" && Number.isFinite(utcOffsetSeconds)) {
+      const shifted = new Date(now.getTime() + utcOffsetSeconds * 1e3);
+      const day = shifted.toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" });
+      const monthDay = shifted.toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        timeZone: "UTC"
+      });
+      const time = shifted.toLocaleTimeString("en-US", {
+        hour: "numeric",
+        minute: "2-digit",
+        hour12: true,
+        timeZone: "UTC"
+      });
+      return { day, monthDay, time };
+    }
+    return {
+      day: now.toLocaleDateString("en-US", { weekday: "short" }),
+      monthDay: now.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
+      time: now.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true })
+    };
+  }
+  async function searchLocations(query) {
+    const trimmed = query.trim();
+    if (trimmed.length < 2) return [];
+    try {
+      const res = await fetch(
+        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(trimmed)}&count=6&language=en&format=json`
+      );
+      if (!res.ok) return [];
+      const data = await res.json();
+      const results = Array.isArray(data?.results) ? data.results : [];
+      const seen = /* @__PURE__ */ new Set();
+      const locations = [];
+      for (const item of results) {
+        if (typeof item.latitude !== "number" || typeof item.longitude !== "number" || !item.name) {
+          continue;
+        }
+        const key = `${item.name}|${item.admin1 || ""}|${item.country || ""}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        locations.push({
+          name: String(item.name),
+          region: item.admin1 ? String(item.admin1) : void 0,
+          country: item.country ? String(item.country) : void 0,
+          lat: item.latitude,
+          lon: item.longitude,
+          timezone: item.timezone ? String(item.timezone) : void 0
+        });
+      }
+      return locations;
+    } catch {
+      return [];
+    }
+  }
+  async function resolveCityName(lat, lon, fallback = "Local") {
+    try {
+      const res = await fetch(
+        `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`
+      );
+      if (!res.ok) return fallback;
+      const data = await res.json();
+      return data.city || data.locality || data.principalSubdivision || fallback;
+    } catch {
+      return fallback;
+    }
+  }
+  function findCurrentHourIndex(hourlyTimes, currentTimeIso) {
+    if (!Array.isArray(hourlyTimes) || hourlyTimes.length === 0) return 0;
+    const targetPrefix = currentTimeIso ? currentTimeIso.slice(0, 13) : (/* @__PURE__ */ new Date()).toISOString().slice(0, 13);
+    const exact = hourlyTimes.findIndex((t) => t.startsWith(targetPrefix));
+    if (exact >= 0) return exact;
+    const nowHour = (/* @__PURE__ */ new Date()).getHours();
+    return Math.min(nowHour, Math.max(0, hourlyTimes.length - 1));
+  }
+  function formatHourLabelFromIso(iso) {
+    const match = iso.match(/T(\d{2}):/);
+    if (!match) return iso;
+    const hour24 = Number(match[1]);
+    const suffix = hour24 >= 12 ? "PM" : "AM";
+    const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
+    return `${hour12} ${suffix}`;
+  }
+  async function fetchLiveWeather(lat = -37.8136, lon = 144.9631, cityName) {
+    try {
+      const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,is_day,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset&timezone=auto&forecast_days=2`;
+      const [weatherRes, resolvedCity] = await Promise.all([
+        fetch(weatherUrl),
+        cityName ? Promise.resolve(cityName) : resolveCityName(lat, lon, "Melbourne")
+      ]);
+      if (!weatherRes.ok) throw new Error("Weather API error");
+      const data = await weatherRes.json();
+      const current = data.current || {};
+      const currentCode = typeof current.weather_code === "number" ? current.weather_code : 1;
+      const isDay = current.is_day === 1;
+      const hourlyArr = [];
+      if (Array.isArray(data.hourly?.time)) {
+        const startIdx = findCurrentHourIndex(data.hourly.time, current.time);
+        for (let i = startIdx; i < startIdx + 8 && i < data.hourly.time.length; i++) {
+          hourlyArr.push({
+            time: i === startIdx ? "Now" : formatHourLabelFromIso(data.hourly.time[i]),
+            temp: Math.round(data.hourly.temperature_2m[i]),
+            code: data.hourly.weather_code[i],
+            isDay: data.hourly.is_day[i] === 1
+          });
+        }
+      }
+      const result = {
+        temperature: Math.round(current.temperature_2m ?? DEFAULT_WEATHER.temperature),
+        conditionCode: currentCode,
+        conditionText: getWeatherConditionText(currentCode),
+        isDay,
+        high: Math.round(data.daily?.temperature_2m_max?.[0] ?? (current.temperature_2m ?? 20) + 3),
+        low: Math.round(data.daily?.temperature_2m_min?.[0] ?? (current.temperature_2m ?? 20) - 4),
+        humidity: Math.round(current.relative_humidity_2m ?? 50),
+        windSpeed: Math.round(current.wind_speed_10m ?? 10),
+        city: resolvedCity,
+        hourly: hourlyArr.length > 0 ? hourlyArr : DEFAULT_WEATHER.hourly,
+        sunriseIso: Array.isArray(data.daily?.sunrise) ? data.daily.sunrise[0] : void 0,
+        sunsetIso: Array.isArray(data.daily?.sunset) ? data.daily.sunset[0] : void 0,
+        utcOffsetSeconds: typeof data.utc_offset_seconds === "number" ? data.utc_offset_seconds : void 0,
+        timezone: typeof data.timezone === "string" ? data.timezone : void 0,
+        fetchedAt: Date.now()
+      };
+      saveCachedWeather(result);
+      return result;
+    } catch {
+      return loadCachedWeather() || { ...DEFAULT_WEATHER, city: cityName || DEFAULT_WEATHER.city };
+    }
+  }
+  function getResponsiveSurfaceTokens(polarity) {
+    if (polarity === "dark") {
+      return {
+        "--bg-primary": "#090f1d",
+        "--bg-secondary": "#0f172a",
+        "--bg-tertiary": "#182236",
+        "--bg-hover": "rgba(255, 255, 255, 0.1)",
+        "--card-bg": "#0f172a",
+        "--card-border": "rgba(255, 255, 255, 0.14)",
+        "--modal-bg": "#0f1523",
+        "--modal-backdrop": "rgba(4, 8, 18, 0.56)",
+        "--input-bg": "rgba(255, 255, 255, 0.07)",
+        "--input-border": "rgba(255, 255, 255, 0.16)",
+        "--input-focus": "#60a5fa",
+        "--text-primary": "#f4f6fa",
+        "--text-secondary": "#b8c4d8",
+        "--text-tertiary": "#7c8ca6",
+        "--border": "rgba(255, 255, 255, 0.14)",
+        "--border-light": "rgba(255, 255, 255, 0.12)",
+        "--accent": "#60a5fa",
+        "--accent-hover": "#93c5fd",
+        "--accent-bg": "rgba(96, 165, 250, 0.16)",
+        "--tag-bg": "rgba(96, 165, 250, 0.18)",
+        "--tag-text": "#93c5fd",
+        "--toast-bg": "#182236",
+        "--toast-text": "#f4f6fa",
+        "--scrollbar-thumb": "rgba(255, 255, 255, 0.22)"
+      };
+    }
+    return {
+      "--bg-primary": "#dceaf7",
+      "--bg-secondary": "#ffffff",
+      "--bg-tertiary": "rgba(255, 255, 255, 0.72)",
+      "--bg-hover": "rgba(15, 23, 42, 0.06)",
+      "--card-bg": "#ffffff",
+      "--card-border": "rgba(255, 255, 255, 0.74)",
+      "--modal-bg": "#ffffff",
+      "--modal-backdrop": "rgba(15, 23, 42, 0.34)",
+      "--input-bg": "rgba(255, 255, 255, 0.55)",
+      "--input-border": "rgba(15, 23, 42, 0.12)",
+      "--input-focus": "#0284c7",
+      "--text-primary": "#141416",
+      "--text-secondary": "#475569",
+      "--text-tertiary": "#64748b",
+      "--border": "rgba(15, 23, 42, 0.12)",
+      "--border-light": "rgba(15, 23, 42, 0.09)",
+      "--accent": "#0284c7",
+      "--accent-hover": "#0369a1",
+      "--accent-bg": "rgba(2, 132, 199, 0.12)",
+      "--tag-bg": "rgba(2, 132, 199, 0.12)",
+      "--tag-text": "#0369a1",
+      "--toast-bg": "#ffffff",
+      "--toast-text": "#141416",
+      "--scrollbar-thumb": "rgba(15, 23, 42, 0.2)"
+    };
+  }
+
+  // src/responsive-ui/controller.ts
+  function esc(value) {
+    return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+  }
+  function getWeatherGlyphSvg(code, isDay, size = 16) {
+    if (code === 0) {
+      return isDay ? `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>` : `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="#c7d2fe" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`;
+    }
+    if (code >= 51 && code <= 67 || code >= 80 && code <= 82) {
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M16 14v6M8 14v6M12 16v6"/></svg>`;
+    }
+    if (code >= 71 && code <= 77 || code === 85 || code === 86) {
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="#bfdbfe" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M8 15h.01M8 19h.01M12 17h.01M12 21h.01M16 15h.01M16 19h.01"/></svg>`;
+    }
+    if (code >= 95) {
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="#fbbf24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16.326A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 .5 8.973"/><path d="m13 12-3 5h4l-3 5"/></svg>`;
+    }
+    if (code === 3 || code === 45 || code === 48) {
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>`;
+    }
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="#fbbf24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v2M4.93 4.93l1.41 1.41M20 12h2M19.07 4.93l-1.41 1.41M15.947 12.65a4 4 0 0 0-5.925-4.128"/><path d="M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6Z"/></svg>`;
+  }
+  var SKY_OPTIONS = [
+    { value: "auto", label: "Auto (Solar)" },
+    { value: "dawn", label: "Dawn" },
+    { value: "day", label: "Day" },
+    { value: "goldenHour", label: "Golden" },
+    { value: "dusk", label: "Dusk" },
+    { value: "night", label: "Night" }
+  ];
+  var ResponsiveUiController = class {
+    constructor() {
+      __publicField(this, "isActive", false);
+      __publicField(this, "config", loadResponsiveUiConfig());
+      __publicField(this, "weather", loadCachedWeather() || DEFAULT_WEATHER);
+      __publicField(this, "isRefreshingWeather", false);
+      __publicField(this, "isPopoverOpen", false);
+      __publicField(this, "clockTimer", null);
+      __publicField(this, "weatherTimer", null);
+      __publicField(this, "ambientClockTimer", null);
+      __publicField(this, "onPolarityChangeCb", null);
+      __publicField(this, "onOpenSettingsCb", null);
+      __publicField(this, "settingsContainerId", null);
+      __publicField(this, "lastPolarity", null);
+      __publicField(this, "listenersBound", false);
+    }
+    init(opts) {
+      this.onPolarityChangeCb = opts?.onPolarityChange || null;
+      this.onOpenSettingsCb = opts?.onOpenSettings || null;
+      if (!this.listenersBound && typeof document !== "undefined") {
+        this.listenersBound = true;
+        document.addEventListener("visibilitychange", () => this.handleVisibilityOrFocus());
+        window.addEventListener("focus", () => this.handleVisibilityOrFocus());
+        window.addEventListener("mousedown", (e) => {
+          if (!this.isPopoverOpen) return;
+          const host = document.getElementById("ruiWeatherPillHost");
+          if (host && !host.contains(e.target)) {
+            this.isPopoverOpen = false;
+            this.renderWeatherPill();
+          }
+        });
+        window.addEventListener("keydown", (e) => {
+          if (e.key === "Escape" && this.isPopoverOpen) {
+            this.isPopoverOpen = false;
+            this.renderWeatherPill();
+          }
+        });
+      }
+    }
+    getConfig() {
+      return this.config;
+    }
+    getAutoTimeOfDay() {
+      return calculateSolarTimeOfDay(this.weather, /* @__PURE__ */ new Date());
+    }
+    getEffectiveTimeOfDay() {
+      return this.config.skyOverride === "auto" ? this.getAutoTimeOfDay() : this.config.skyOverride;
+    }
+    getEffectivePolarity() {
+      return getSkyPolarity(this.getEffectiveTimeOfDay());
+    }
+    setActive(active) {
+      this.isActive = active;
+      this.config = loadResponsiveUiConfig();
+      if (!active) {
+        this.stopTimers();
+        this.isPopoverOpen = false;
+        this.lastPolarity = null;
+        this.unmountDom();
+        return;
+      }
+      this.syncPolarityAndRender();
+      this.startTimers();
+      void this.refreshWeather();
+    }
+    updateConfig(patch) {
+      this.config = { ...this.config, ...patch };
+      saveResponsiveUiConfig(this.config);
+      if (this.isActive) {
+        this.syncPolarityAndRender();
+      }
+      if (this.settingsContainerId) {
+        this.renderSettingsPanel(this.settingsContainerId);
+      }
+    }
+    async selectManualLocation(loc) {
+      this.config = {
+        ...this.config,
+        locationMode: "manual",
+        manualLocation: loc
+      };
+      saveResponsiveUiConfig(this.config);
+      await this.refreshWeather();
+      if (this.settingsContainerId) {
+        this.renderSettingsPanel(this.settingsContainerId);
+      }
+    }
+    async enableAutoLocation() {
+      this.config = {
+        ...this.config,
+        locationMode: "auto"
+      };
+      saveResponsiveUiConfig(this.config);
+      await this.refreshWeather();
+      if (this.settingsContainerId) {
+        this.renderSettingsPanel(this.settingsContainerId);
+      }
+    }
+    async refreshWeather() {
+      if (!this.isActive) return;
+      this.isRefreshingWeather = true;
+      this.renderWeatherPill();
+      if (this.settingsContainerId) this.renderSettingsPanel(this.settingsContainerId);
+      try {
+        if (this.config.locationMode === "manual" && this.config.manualLocation) {
+          const loc = this.config.manualLocation;
+          this.weather = await fetchLiveWeather(loc.lat, loc.lon, loc.name);
+        } else if (typeof navigator !== "undefined" && navigator.geolocation) {
+          this.weather = await new Promise((resolve) => {
+            navigator.geolocation.getCurrentPosition(
+              async (pos) => resolve(await fetchLiveWeather(pos.coords.latitude, pos.coords.longitude)),
+              async () => resolve(await fetchLiveWeather()),
+              { timeout: 6e3 }
+            );
+          });
+        } else {
+          this.weather = await fetchLiveWeather();
+        }
+      } finally {
+        this.isRefreshingWeather = false;
+        if (this.isActive) {
+          this.syncPolarityAndRender();
+        }
+        if (this.settingsContainerId) {
+          this.renderSettingsPanel(this.settingsContainerId);
+        }
+      }
+    }
+    renderSettingsPanel(containerId) {
+      this.settingsContainerId = containerId;
+      const container = document.getElementById(containerId);
+      if (!container) return;
+      if (!this.isActive) {
+        container.innerHTML = "";
+        container.style.display = "none";
+        return;
+      }
+      container.style.display = "block";
+      const timeOfDay = this.getEffectiveTimeOfDay();
+      const autoPhase = this.getAutoTimeOfDay();
+      container.innerHTML = `
+      <div class="rui-settings-panel">
+        <div class="rui-settings-head">
+          <div>
+            <div class="rui-settings-title">Responsive UI Atmosphere</div>
+            <div class="rui-settings-sub">${esc(this.weather.city)} \xB7 ${this.weather.temperature}\xB0 ${esc(this.weather.conditionText)} \xB7 ${esc(getTimeOfDayLabel(timeOfDay))}</div>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" id="ruiRefreshWeatherBtn">
+            ${this.isRefreshingWeather ? "Refreshing\u2026" : "\u21BB Refresh"}
+          </button>
+        </div>
+
+        <div class="rui-settings-block">
+          <div class="rui-settings-label-row">
+            <span class="rui-settings-label">Location Source</span>
+            ${this.config.locationMode === "manual" && this.config.manualLocation ? `<span class="rui-settings-active-loc">${esc(formatLocationLabel(this.config.manualLocation))}</span>` : ""}
+          </div>
+          <div class="rui-segmented-two">
+            <button type="button" id="ruiLocAutoBtn" class="rui-seg-btn ${this.config.locationMode === "auto" ? "active" : ""}">Auto (Device GPS)</button>
+            <button type="button" id="ruiLocManualBtn" class="rui-seg-btn ${this.config.locationMode === "manual" ? "active" : ""}">Manual City</button>
+          </div>
+          ${this.config.locationMode === "manual" ? `
+            <div class="rui-city-search-wrap">
+              <input type="text" id="ruiCitySearchInput" class="rui-city-input" placeholder="Search any city (e.g. Tokyo, London, Sydney)\u2026" autocomplete="off" />
+              <div id="ruiCityResults" class="rui-city-results" style="display: none;"></div>
+            </div>
+          ` : ""}
+        </div>
+
+        <div class="rui-settings-block">
+          <div class="rui-settings-label-row">
+            <span class="rui-settings-label">Sky Phase</span>
+            ${this.config.skyOverride === "auto" ? `<span class="rui-settings-sub">Live: ${esc(getTimeOfDayLabel(autoPhase))}</span>` : ""}
+          </div>
+          <div class="rui-sky-grid">
+            ${SKY_OPTIONS.map(
+        (opt) => `
+              <button type="button" class="rui-sky-btn ${this.config.skyOverride === opt.value ? "active" : ""}" data-sky="${opt.value}">
+                ${esc(opt.label)}
+              </button>
+            `
+      ).join("")}
+          </div>
+        </div>
+
+        <div class="rui-settings-block">
+          <span class="rui-settings-label">Surface &amp; Effects</span>
+          <div class="rui-toggle-list">
+            <label class="rui-toggle-row">
+              <span>Weather Particles &amp; Stars</span>
+              <input type="checkbox" id="ruiToggleFx" ${this.config.weatherEffects ? "checked" : ""} />
+            </label>
+            <label class="rui-toggle-row">
+              <span>Header Weather &amp; Sky Pill</span>
+              <input type="checkbox" id="ruiTogglePill" ${this.config.showWeatherPill ? "checked" : ""} />
+            </label>
+            <label class="rui-toggle-row">
+              <span>Ambient Clock &amp; Sky Banner</span>
+              <input type="checkbox" id="ruiToggleBanner" ${this.config.showAmbientHeader ? "checked" : ""} />
+            </label>
+          </div>
+        </div>
+      </div>
+    `;
+      document.getElementById("ruiRefreshWeatherBtn")?.addEventListener("click", () => {
+        void this.refreshWeather();
+      });
+      document.getElementById("ruiLocAutoBtn")?.addEventListener("click", () => {
+        void this.enableAutoLocation();
+      });
+      document.getElementById("ruiLocManualBtn")?.addEventListener("click", () => {
+        this.updateConfig({ locationMode: "manual" });
+      });
+      container.querySelectorAll(".rui-sky-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const sky = btn.dataset.sky || "auto";
+          this.updateConfig({ skyOverride: sky });
+        });
+      });
+      document.getElementById("ruiToggleFx")?.addEventListener(
+        "change",
+        (e) => this.updateConfig({ weatherEffects: e.target.checked })
+      );
+      document.getElementById("ruiTogglePill")?.addEventListener(
+        "change",
+        (e) => this.updateConfig({ showWeatherPill: e.target.checked })
+      );
+      document.getElementById("ruiToggleBanner")?.addEventListener(
+        "change",
+        (e) => this.updateConfig({ showAmbientHeader: e.target.checked })
+      );
+      const searchInput2 = document.getElementById("ruiCitySearchInput");
+      const resultsEl = document.getElementById("ruiCityResults");
+      if (searchInput2 && resultsEl) {
+        let debounceTimer = null;
+        searchInput2.addEventListener("input", () => {
+          if (debounceTimer) clearTimeout(debounceTimer);
+          const q = searchInput2.value.trim();
+          if (q.length < 2) {
+            resultsEl.style.display = "none";
+            resultsEl.innerHTML = "";
+            return;
+          }
+          resultsEl.style.display = "block";
+          resultsEl.innerHTML = '<div class="rui-city-status">Searching cities\u2026</div>';
+          debounceTimer = setTimeout(async () => {
+            const matches = await searchLocations(q);
+            if (matches.length === 0) {
+              resultsEl.innerHTML = '<div class="rui-city-status">No matching cities found.</div>';
+              return;
+            }
+            resultsEl.innerHTML = matches.map(
+              (loc, idx) => `
+            <button type="button" class="rui-city-option" data-idx="${idx}">
+              <span>${esc(formatLocationLabel(loc))}</span>
+              <small>${esc(loc.timezone || `${loc.lat.toFixed(1)}, ${loc.lon.toFixed(1)}`)}</small>
+            </button>
+          `
+            ).join("");
+            resultsEl.querySelectorAll(".rui-city-option").forEach((optBtn) => {
+              optBtn.addEventListener("click", () => {
+                const loc = matches[Number(optBtn.dataset.idx)];
+                if (loc) void this.selectManualLocation(loc);
+              });
+            });
+          }, 300);
+        });
+      }
+    }
+    syncPolarityAndRender() {
+      const polarity = this.getEffectivePolarity();
+      const polarityChanged = this.lastPolarity !== polarity;
+      this.lastPolarity = polarity;
+      document.documentElement.setAttribute("data-mode", "responsive-ui");
+      document.documentElement.setAttribute("data-theme", polarity);
+      if (polarityChanged && this.onPolarityChangeCb) {
+        this.onPolarityChangeCb(polarity);
+      }
+      this.renderAtmosphere();
+      this.renderWeatherPill();
+      this.renderAmbientBanner();
+    }
+    handleVisibilityOrFocus() {
+      if (!this.isActive) return;
+      if (document.hidden) {
+        this.stopClockTimers();
+        return;
+      }
+      this.syncPolarityAndRender();
+      this.startClockTimers();
+    }
+    startTimers() {
+      this.stopTimers();
+      this.startClockTimers();
+      this.weatherTimer = setInterval(() => {
+        if (!document.hidden) void this.refreshWeather();
+      }, 15 * 6e4);
+    }
+    startClockTimers() {
+      this.stopClockTimers();
+      if (document.hidden) return;
+      this.clockTimer = setInterval(() => this.syncPolarityAndRender(), 6e4);
+      if (this.config.showAmbientHeader) {
+        this.ambientClockTimer = setInterval(() => this.renderAmbientBanner(), 1e3);
+      }
+    }
+    stopClockTimers() {
+      if (this.clockTimer) {
+        clearInterval(this.clockTimer);
+        this.clockTimer = null;
+      }
+      if (this.ambientClockTimer) {
+        clearInterval(this.ambientClockTimer);
+        this.ambientClockTimer = null;
+      }
+    }
+    stopTimers() {
+      this.stopClockTimers();
+      if (this.weatherTimer) {
+        clearInterval(this.weatherTimer);
+        this.weatherTimer = null;
+      }
+    }
+    unmountDom() {
+      document.getElementById("ruiAtmosphereRoot")?.remove();
+      document.getElementById("ruiWeatherPillHost")?.remove();
+      document.getElementById("ruiAmbientBannerHost")?.remove();
+      if (this.settingsContainerId) {
+        this.renderSettingsPanel(this.settingsContainerId);
+      }
+    }
+    renderAtmosphere() {
+      if (!this.isActive || typeof document === "undefined") return;
+      let root = document.getElementById("ruiAtmosphereRoot");
+      if (!root) {
+        root = document.createElement("div");
+        root.id = "ruiAtmosphereRoot";
+        root.className = "rui-atmosphere";
+        root.setAttribute("aria-hidden", "true");
+        document.body.prepend(root);
+      }
+      const timeOfDay = this.getEffectiveTimeOfDay();
+      const palette = SKY_PALETTES[timeOfDay] || SKY_PALETTES.dusk;
+      const code = this.weather.conditionCode;
+      const isOvercast = code === 3 || code === 45 || code === 48;
+      const isRain = code >= 51 && code <= 67 || code >= 80 && code <= 82 || code >= 95;
+      const isSnow = code >= 71 && code <= 77 || code === 85 || code === 86;
+      const isStorm = code >= 95;
+      const fx = this.config.weatherEffects;
+      const starsHtml = fx && timeOfDay === "night" && !isRain && !isOvercast ? `<div class="rui-stars-layer">${Array.from({ length: 32 }).map(
+        (_, i) => `<div class="rui-star rui-animate-star" style="top:${(i * 19 + 7) % 72}%;left:${(i * 31 + 11) % 94}%;width:${i % 2 + 1.5}px;height:${i % 2 + 1.5}px;animation-delay:${i % 7 * 0.6}s"></div>`
+      ).join("")}</div>` : "";
+      const rainHtml = fx && isRain ? `<div class="rui-rain-layer">${Array.from({ length: 24 }).map(
+        (_, i) => `<div class="rui-rain-drop rui-animate-rain" style="left:${i * 4.3 % 100}%;animation-duration:${0.95 + i % 4 * 0.15}s;animation-delay:${i % 9 * 0.12}s"></div>`
+      ).join("")}</div>` : "";
+      const snowHtml = fx && isSnow ? `<div class="rui-snow-layer">${Array.from({ length: 20 }).map(
+        (_, i) => `<div class="rui-snow-flake rui-animate-snow" style="left:${i * 5.2 % 100}%;width:${i % 3 + 2.5}px;height:${i % 3 + 2.5}px;animation-duration:${6 + i % 4}s;animation-delay:${i % 6 * 0.8}s"></div>`
+      ).join("")}</div>` : "";
+      root.innerHTML = `
+      <div class="rui-sky-layer" style="background:${palette.baseGradient}"></div>
+      <div class="rui-sky-layer" style="background:${palette.horizonGlow}"></div>
+      <div class="rui-sun-glow" style="top:${palette.sunPosition.top};right:${palette.sunPosition.right};background:${palette.sunGlow}"></div>
+      <div class="rui-cloud rui-cloud-1 ${fx ? "rui-animate-cloud-drift" : ""}" style="background:${palette.cloudTint}"></div>
+      <div class="rui-cloud rui-cloud-2 ${fx ? "rui-animate-cloud-drift" : ""}" style="background:${palette.cloudTint};animation-delay:-12s"></div>
+      ${isOvercast || isRain ? `<div class="rui-sky-layer" style="background:${timeOfDay === "night" ? "rgba(2,6,23,0.30)" : "rgba(100,116,139,0.18)"}"></div>` : ""}
+      ${starsHtml}
+      ${rainHtml}
+      ${snowHtml}
+      ${isStorm && fx ? '<div class="rui-sky-layer" style="background:rgba(30,27,75,0.22);mix-blend-mode:multiply"></div>' : ""}
+      <svg class="rui-grain-svg">
+        <filter id="rui-sky-grain">
+          <feTurbulence type="fractalNoise" baseFrequency="0.8" numOctaves="3" stitchTiles="stitch" />
+        </filter>
+        <rect width="100%" height="100%" filter="url(#rui-sky-grain)" />
+      </svg>
+    `;
+    }
+    renderWeatherPill() {
+      const existingHost = document.getElementById("ruiWeatherPillHost");
+      if (!this.isActive || !this.config.showWeatherPill) {
+        existingHost?.remove();
+        return;
+      }
+      const headerRight = document.querySelector(".header-right");
+      if (!headerRight) return;
+      let host = existingHost;
+      if (!host) {
+        host = document.createElement("div");
+        host.id = "ruiWeatherPillHost";
+        host.className = "rui-weather-pill-host";
+        const cloudBtn = document.getElementById("cloudSyncBtn");
+        if (cloudBtn && cloudBtn.parentElement === headerRight) {
+          headerRight.insertBefore(host, cloudBtn);
+        } else {
+          headerRight.appendChild(host);
+        }
+      }
+      const timeOfDay = this.getEffectiveTimeOfDay();
+      host.innerHTML = `
+      <button type="button" id="ruiWeatherPillBtn" class="rui-pill rui-weather-pill" title="${esc(this.weather.city)}: ${this.weather.temperature}\xB0 \xB7 ${esc(this.weather.conditionText)}">
+        ${getWeatherGlyphSvg(this.weather.conditionCode, this.weather.isDay, 15)}
+        <span class="rui-weather-temp">${this.weather.temperature}\xB0</span>
+        <span class="rui-weather-city">${esc(this.weather.city)}</span>
+      </button>
+      ${this.isPopoverOpen ? `
+        <div class="rui-sheet rui-weather-popover rui-animate-fade-in">
+          <div class="rui-popover-top">
+            <div class="rui-popover-loc">
+              <strong>${esc(this.weather.city)}</strong>
+              <span class="rui-loc-badge">${this.config.locationMode === "manual" ? "Manual" : "GPS"}</span>
+            </div>
+            <button type="button" id="ruiPopoverRefreshBtn" class="rui-popover-icon-btn" title="Refresh live weather">
+              ${this.isRefreshingWeather ? "\u21BB\u2026" : "\u21BB"}
+            </button>
+          </div>
+          <div class="rui-popover-hero">
+            <div>
+              <div class="rui-popover-big-temp">${this.weather.temperature}\xB0</div>
+              <div class="rui-popover-cond">${esc(this.weather.conditionText)}</div>
+              <div class="rui-popover-hl">H: ${this.weather.high}\xB0 \xB7 L: ${this.weather.low}\xB0</div>
+            </div>
+            <div class="rui-popover-glyph-box">
+              ${getWeatherGlyphSvg(this.weather.conditionCode, this.weather.isDay, 34)}
+            </div>
+          </div>
+          <div class="rui-popover-metrics">
+            <span>Humidity ${this.weather.humidity}%</span>
+            <span>Wind ${this.weather.windSpeed} km/h</span>
+          </div>
+          <div class="rui-popover-hourly rui-no-scrollbar">
+            ${this.weather.hourly.map(
+        (h) => `
+              <div class="rui-hour-chip">
+                <small>${esc(h.time)}</small>
+                ${getWeatherGlyphSvg(h.code, h.isDay, 14)}
+                <strong>${h.temp}\xB0</strong>
+              </div>
+            `
+      ).join("")}
+          </div>
+          <div class="rui-popover-sky">
+            <div class="rui-popover-sky-head">
+              <span>Sky (${esc(getTimeOfDayLabel(timeOfDay))})</span>
+              <button type="button" id="ruiPopoverOpenSettingsBtn" class="rui-link-btn">Location &amp; FX</button>
+            </div>
+            <div class="rui-sky-grid">
+              ${SKY_OPTIONS.map(
+        (opt) => `
+                <button type="button" class="rui-sky-btn ${this.config.skyOverride === opt.value ? "active" : ""}" data-sky="${opt.value}">
+                  ${esc(opt.value === "auto" ? "Auto" : opt.label)}
+                </button>
+              `
+      ).join("")}
+            </div>
+          </div>
+        </div>
+      ` : ""}
+    `;
+      document.getElementById("ruiWeatherPillBtn")?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.isPopoverOpen = !this.isPopoverOpen;
+        this.renderWeatherPill();
+      });
+      document.getElementById("ruiPopoverRefreshBtn")?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        void this.refreshWeather();
+      });
+      document.getElementById("ruiPopoverOpenSettingsBtn")?.addEventListener("click", () => {
+        this.isPopoverOpen = false;
+        this.renderWeatherPill();
+        if (this.onOpenSettingsCb) this.onOpenSettingsCb();
+      });
+      host.querySelectorAll(".rui-sky-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const sky = btn.dataset.sky || "auto";
+          this.updateConfig({ skyOverride: sky });
+        });
+      });
+    }
+    renderAmbientBanner() {
+      const existing = document.getElementById("ruiAmbientBannerHost");
+      if (!this.isActive || !this.config.showAmbientHeader) {
+        existing?.remove();
+        return;
+      }
+      const mainArea = document.querySelector(".main-content-area");
+      if (!mainArea) return;
+      let host = existing;
+      if (!host) {
+        host = document.createElement("div");
+        host.id = "ruiAmbientBannerHost";
+        mainArea.prepend(host);
+      }
+      const clock = getLocationLocalTimeLabel(this.weather.utcOffsetSeconds, /* @__PURE__ */ new Date());
+      const phaseLabel = getTimeOfDayLabel(this.getEffectiveTimeOfDay());
+      host.innerHTML = `
+      <section class="rui-card rui-ambient-banner" aria-label="Ambient atmosphere summary">
+        <div class="rui-ambient-clock">
+          <span class="rui-ambient-day">${esc(clock.day)}</span>
+          <span class="rui-ambient-time">${esc(clock.monthDay)} \xB7 ${esc(clock.time)}</span>
+        </div>
+        <div class="rui-ambient-weather">
+          <div class="rui-ambient-meta">
+            <strong>${esc(this.weather.city)} \xB7 ${esc(phaseLabel)}</strong>
+            <small>${esc(this.weather.conditionText)} \xB7 H ${this.weather.high}\xB0 / L ${this.weather.low}\xB0</small>
+          </div>
+          <div class="rui-ambient-temp-pill">
+            ${getWeatherGlyphSvg(this.weather.conditionCode, this.weather.isDay, 20)}
+            <span>${this.weather.temperature}\xB0</span>
+          </div>
+        </div>
+      </section>
+    `;
+    }
+  };
+  var responsiveUiController = new ResponsiveUiController();
+
   // src/modules/theme/theme.ts
   function hexToRgb(hex) {
     if (!hex) return null;
@@ -964,7 +1901,46 @@
       "--tag-text"
     ].forEach((prop) => root.style.removeProperty(prop));
   }
+  function getStoredThemeMode() {
+    try {
+      const saved = localStorage.getItem(THEME_KEY);
+      if (saved === "light" || saved === "dark" || saved === "responsive-ui") {
+        return saved;
+      }
+    } catch {
+    }
+    return "dark";
+  }
+  function resolveThemePolarity(mode) {
+    if (mode === "light" || mode === "dark") return mode;
+    const cfg = loadResponsiveUiConfig();
+    if (cfg.skyOverride !== "auto") {
+      return getSkyPolarity(cfg.skyOverride);
+    }
+    return getSkyPolarity(calculateSolarTimeOfDay(loadCachedWeather()));
+  }
+  function applyResponsiveUiPalette(polarity) {
+    clearCustomThemeProperties();
+    applyCustomThemeProperties(getResponsiveSurfaceTokens(polarity));
+    try {
+      const raw = localStorage.getItem(CUSTOM_THEME_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          const overrides = parsed[polarity] || parsed;
+          if (overrides && typeof overrides === "object") {
+            applyCustomThemeProperties(overrides);
+          }
+        }
+      }
+    } catch (_) {
+    }
+  }
   function applyPresetPaletteForMode(mode) {
+    if (mode === "responsive-ui") {
+      applyResponsiveUiPalette(resolveThemePolarity("responsive-ui"));
+      return;
+    }
     const preset = getActivePreset();
     const colors = preset[mode] || preset.dark;
     clearCustomThemeProperties();
@@ -983,11 +1959,63 @@
     } catch (_) {
     }
   }
+  function syncModeSwitcherUI() {
+    const activeMode = getStoredThemeMode();
+    const switcher = document.getElementById("themeModeSwitcher");
+    if (switcher) {
+      switcher.querySelectorAll("[data-theme-mode]").forEach((btn) => {
+        const isMatch = btn.dataset.themeMode === activeMode;
+        btn.classList.toggle("active", isMatch);
+        btn.setAttribute("aria-pressed", String(isMatch));
+      });
+    }
+    const palettesHint = document.querySelector("#palettesTab > .theme-hint");
+    const palettesGrid = document.getElementById("presetPalettesGrid");
+    if (palettesHint) {
+      palettesHint.style.display = activeMode === "responsive-ui" ? "none" : "";
+    }
+    if (palettesGrid) {
+      palettesGrid.style.display = activeMode === "responsive-ui" ? "none" : "";
+    }
+    responsiveUiController.renderSettingsPanel("ruiSettingsContainer");
+  }
+  function setThemeMode(mode, onThemeChanged) {
+    localStorage.setItem(THEME_KEY, mode);
+    const root = document.documentElement;
+    if (mode === "responsive-ui") {
+      const polarity = resolveThemePolarity("responsive-ui");
+      root.setAttribute("data-mode", "responsive-ui");
+      root.setAttribute("data-theme", polarity);
+      applyResponsiveUiPalette(polarity);
+      responsiveUiController.setActive(true);
+    } else {
+      root.removeAttribute("data-mode");
+      root.setAttribute("data-theme", mode);
+      responsiveUiController.setActive(false);
+      applyPresetPaletteForMode(mode);
+    }
+    syncColorPickersFromDOM();
+    renderPresetPalettes();
+    syncModeSwitcherUI();
+    notifyOtherTabs("SYNC_THEME");
+    if (onThemeChanged) onThemeChanged();
+    return mode;
+  }
   function initTheme(onThemeChanged) {
-    const saved = localStorage.getItem(THEME_KEY);
-    const theme = saved || "dark";
-    document.documentElement.setAttribute("data-theme", theme);
-    applyPresetPaletteForMode(theme);
+    const theme = getStoredThemeMode();
+    const root = document.documentElement;
+    if (theme === "responsive-ui") {
+      const polarity = resolveThemePolarity("responsive-ui");
+      root.setAttribute("data-mode", "responsive-ui");
+      root.setAttribute("data-theme", polarity);
+      applyResponsiveUiPalette(polarity);
+      responsiveUiController.setActive(true);
+    } else {
+      root.removeAttribute("data-mode");
+      root.setAttribute("data-theme", theme);
+      responsiveUiController.setActive(false);
+      applyPresetPaletteForMode(theme);
+    }
     try {
       const catCols = localStorage.getItem(CAT_COLORS_KEY);
       if (catCols) {
@@ -996,23 +2024,18 @@
     } catch {
       state.categoryColors = {};
     }
+    syncModeSwitcherUI();
     if (onThemeChanged) onThemeChanged();
   }
-  function toggleTheme(onThemeChanged) {
-    const current = document.documentElement.getAttribute("data-theme");
-    const next = current === "dark" ? "light" : "dark";
-    document.documentElement.setAttribute("data-theme", next);
-    localStorage.setItem(THEME_KEY, next);
-    applyPresetPaletteForMode(next);
-    syncColorPickersFromDOM();
-    renderPresetPalettes();
-    notifyOtherTabs("SYNC_THEME");
-    if (onThemeChanged) onThemeChanged();
+  function cycleTheme(onThemeChanged) {
+    const current = getStoredThemeMode();
+    const next = current === "dark" ? "light" : current === "light" ? "responsive-ui" : "dark";
+    return setThemeMode(next, onThemeChanged);
   }
   function renderPresetPalettes() {
     const presetPalettesGrid = document.getElementById("presetPalettesGrid");
     if (!presetPalettesGrid) return;
-    const currentMode = document.documentElement.getAttribute("data-theme") || "dark";
+    const currentMode = resolveThemePolarity(getStoredThemeMode());
     const activePreset = getActivePreset();
     presetPalettesGrid.innerHTML = "";
     THEME_PRESETS.forEach((preset) => {
@@ -1035,7 +2058,7 @@
   }
   function applyPreset(preset, onThemeChanged) {
     localStorage.setItem(ACTIVE_PRESET_KEY, preset.id);
-    const currentMode = document.documentElement.getAttribute("data-theme") || "dark";
+    const currentMode = getStoredThemeMode();
     applyPresetPaletteForMode(currentMode);
     syncColorPickersFromDOM();
     renderPresetPalettes();
@@ -1141,7 +2164,7 @@
     state.customThemeColors = {};
     state.categoryColors = {};
     clearCustomThemeProperties();
-    const currentMode = document.documentElement.getAttribute("data-theme") || "dark";
+    const currentMode = getStoredThemeMode();
     applyPresetPaletteForMode(currentMode);
     syncColorPickersFromDOM();
     renderPresetPalettes();
@@ -1182,7 +2205,7 @@
   }
   function exportThemeJson() {
     const config = {
-      theme: document.documentElement.getAttribute("data-theme") || "dark",
+      theme: getStoredThemeMode(),
       activePreset: localStorage.getItem(ACTIVE_PRESET_KEY) || "default",
       customColors: state.customThemeColors,
       categoryColors: state.categoryColors
@@ -1197,8 +2220,7 @@
     }
     try {
       const config = JSON.parse(textarea.value.trim());
-      if (config.theme && (config.theme === "dark" || config.theme === "light")) {
-        document.documentElement.setAttribute("data-theme", config.theme);
+      if (config.theme && (config.theme === "dark" || config.theme === "light" || config.theme === "responsive-ui")) {
         localStorage.setItem(THEME_KEY, config.theme);
       }
       if (config.activePreset && typeof config.activePreset === "string") {
@@ -1213,10 +2235,11 @@
         state.categoryColors = config.categoryColors;
         localStorage.setItem(CAT_COLORS_KEY, JSON.stringify(state.categoryColors));
       }
-      const currentMode = document.documentElement.getAttribute("data-theme") || "dark";
-      applyPresetPaletteForMode(currentMode);
-      if (state.customThemeColors && state.customThemeColors[currentMode]) {
-        applyCustomThemeProperties(state.customThemeColors[currentMode]);
+      const nextMode = getStoredThemeMode();
+      setThemeMode(nextMode);
+      const polarity = resolveThemePolarity(nextMode);
+      if (state.customThemeColors && state.customThemeColors[polarity]) {
+        applyCustomThemeProperties(state.customThemeColors[polarity]);
       }
       syncColorPickersFromDOM();
       renderPresetPalettes();
@@ -1230,6 +2253,7 @@
     }
   }
   function openThemeModal() {
+    syncModeSwitcherUI();
     renderPresetPalettes();
     syncColorPickersFromDOM();
     renderCategoryColorsList();
@@ -9943,7 +10967,7 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
   }
   var paletteCallbacks = {
     openAddModal: () => openModal(),
-    toggleTheme: () => toggleTheme(render),
+    toggleTheme: () => cycleTheme(render),
     openThemeModal: () => openThemeModal(),
     refreshAllIcons: () => refreshAllIcons(render),
     openHealthModal: () => handleOpenHealthModal(),
@@ -10328,7 +11352,13 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
   if (insightsCloseBtn) {
     insightsCloseBtn.addEventListener("click", () => handleToggleInsights(false));
   }
-  if (themeToggle) themeToggle.addEventListener("click", () => toggleTheme(render));
+  if (themeToggle) themeToggle.addEventListener("click", () => cycleTheme(render));
+  document.querySelectorAll("#themeModeSwitcher [data-theme-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mode = btn.dataset.themeMode;
+      if (mode) setThemeMode(mode, render);
+    });
+  });
   if (themeCustomizerBtn) themeCustomizerBtn.addEventListener("click", openThemeModal);
   var settingsBtn = document.getElementById("settingsBtn");
   if (settingsBtn) settingsBtn.addEventListener("click", () => openSettingsModal("ai"));
@@ -11016,6 +12046,14 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
     }, { passive: true });
   }
   async function init() {
+    responsiveUiController.init({
+      onPolarityChange: (polarity) => {
+        applyResponsiveUiPalette(polarity);
+        syncColorPickersFromDOM();
+        renderCardsOnly();
+      },
+      onOpenSettings: openThemeModal
+    });
     initTheme();
     initSidebar();
     updateModeToggleUI();
@@ -11072,7 +12110,7 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
       }
     });
     window.addEventListener("storage", (e) => {
-      if (e.key === "appDirectory_theme" || e.key === "appDirectory_activePreset" || e.key === "appDirectory_customTheme" || e.key === "appDirectory_categoryColors") {
+      if (e.key === "appDirectory_theme" || e.key === "appDirectory_activePreset" || e.key === "appDirectory_customTheme" || e.key === "appDirectory_categoryColors" || e.key === RESPONSIVE_UI_CONFIG_KEY) {
         syncThemeFromExternal();
       }
     });

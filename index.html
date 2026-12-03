@@ -13,7 +13,7 @@
   <link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="style.css?v=b70f57ca">
+  <link rel="stylesheet" href="style.css?v=6a1cff71">
 </head>
 <body>
   <!-- Top Navigation Wrapper (Smart Reveal on Hover/Scroll) -->
@@ -96,9 +96,10 @@
         <button id="settingsBtn" class="btn btn-icon" title="Settings (AI, Companion & Preferences)">
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         </button>
-        <button id="themeToggle" class="btn btn-icon" title="Toggle theme">
+        <button id="themeToggle" class="btn btn-icon" title="Cycle appearance mode (Light / Dark / Responsive UI)">
           <svg class="icon-sun" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
           <svg class="icon-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          <svg class="icon-responsive" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="M20 12h2"/><path d="m19.07 4.93-1.41 1.41"/><path d="M15.947 12.65a4 4 0 0 0-5.925-4.128"/><path d="M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6Z"/></svg>
         </button>
       </div>
     </header>
@@ -663,6 +664,13 @@
         </button>
       </div>
 
+      <!-- 3-Way Appearance Mode Switcher -->
+      <div class="rui-mode-switcher" id="themeModeSwitcher" role="group" aria-label="Appearance Mode">
+        <button type="button" class="rui-mode-btn" data-theme-mode="light">☀ Light</button>
+        <button type="button" class="rui-mode-btn" data-theme-mode="dark">🌙 Dark</button>
+        <button type="button" class="rui-mode-btn" data-theme-mode="responsive-ui">⛅ Responsive UI</button>
+      </div>
+
       <!-- Tabs Navigation -->
       <div class="theme-tabs-nav">
         <button type="button" class="theme-tab-btn active" data-tab="palettesTab">🎨 Presets</button>
@@ -674,6 +682,7 @@
       <div class="theme-modal-body">
         <!-- Tab 1: Presets & Palettes -->
         <div class="theme-tab-pane active" id="palettesTab">
+          <div id="ruiSettingsContainer" style="display: none;"></div>
           <p class="theme-hint">Choose a handcrafted theme preset or fine-tune individual colors in the tabs above.</p>
           <div class="preset-palettes-grid" id="presetPalettesGrid">
             <!-- Rendered by JS -->
@@ -1201,6 +1210,6 @@
   <!-- Toast container -->
   <div id="toastContainer" class="toast-container"></div>
 
-  <script src="app.js?v=816ba9e5"></script>
+  <script src="app.js?v=8a02a343"></script>
 </body>
 </html>
