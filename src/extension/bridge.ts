@@ -93,12 +93,17 @@ const onWindowMessage = (event: MessageEvent): void => {
   if (type === 'APP_DIRECTORY_SYNC_RESPONSE' || type === 'APP_DIRECTORY_READY') {
     // Cache latest folders, categories, and entries in extension storage
     try {
-      chrome.runtime.sendMessage({
-        type: 'CACHE_APP_DIRECTORY_STATE',
-        folders: folders || [],
-        categories: categories || [],
-        entries: Array.isArray(entries) ? entries : []
-      });
+      chrome.runtime.sendMessage(
+        {
+          type: 'CACHE_APP_DIRECTORY_STATE',
+          folders: folders || [],
+          categories: categories || [],
+          entries: Array.isArray(entries) ? entries : []
+        },
+        () => {
+          void chrome.runtime?.lastError;
+        }
+      );
     } catch (_) {}
 
     // Check if there are any pending bookmarks queued while App Directory was closed or asleep
@@ -106,18 +111,28 @@ const onWindowMessage = (event: MessageEvent): void => {
   } else if (type === 'APP_DIRECTORY_INGEST_SUCCESS') {
     // App Directory ingested pending bookmarks; record ingestion for this origin
     try {
-      chrome.runtime.sendMessage({
-        type: 'MARK_PENDING_INGESTED',
-        origin: getBridgeOrigin(),
-        entryIds: Array.isArray(entryIds) ? entryIds : []
-      });
+      chrome.runtime.sendMessage(
+        {
+          type: 'MARK_PENDING_INGESTED',
+          origin: getBridgeOrigin(),
+          entryIds: Array.isArray(entryIds) ? entryIds : []
+        },
+        () => {
+          void chrome.runtime?.lastError;
+        }
+      );
     } catch (_) {}
   } else if (type === 'APP_DIRECTORY_SAVE_SETTINGS') {
     try {
-      chrome.runtime.sendMessage({
-        type: 'SAVE_SETTINGS',
-        settings: settings || {}
-      });
+      chrome.runtime.sendMessage(
+        {
+          type: 'SAVE_SETTINGS',
+          settings: settings || {}
+        },
+        () => {
+          void chrome.runtime?.lastError;
+        }
+      );
     } catch (_) {}
   } else if (type === 'APP_DIRECTORY_REQUEST_SETTINGS') {
     pushSettingsToWebapp();

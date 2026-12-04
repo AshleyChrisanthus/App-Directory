@@ -1547,4 +1547,17 @@
   color: #cbd5e1;
 }
 
+.ad-save-error {
+  margin: 0 20px 12px 20px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: #fecaca;
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(248, 113, 113, 0.4);
+  word-break: break-word;
+}
+
+
 

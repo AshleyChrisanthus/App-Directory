@@ -8725,6 +8725,19 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
   var isExtensionSyncInitialized = false;
   var currentOnDataChanged = null;
   var recentlyProcessedBookmarks = /* @__PURE__ */ new Map();
+  var MAX_EXTENSION_CACHED_DATA_URI_LENGTH = 8192;
+  function sanitizeIconUrlForExtensionCache(iconUrl, entryUrl2) {
+    if (!iconUrl) return null;
+    if (iconUrl.startsWith("data:") && iconUrl.length > MAX_EXTENSION_CACHED_DATA_URI_LENGTH) {
+      try {
+        const origin = new URL(entryUrl2).origin;
+        return `https://t1.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=${encodeURIComponent(origin)}&size=64`;
+      } catch {
+        return null;
+      }
+    }
+    return iconUrl;
+  }
   function isDuplicateBookmark(key) {
     const now = Date.now();
     const lastTime = recentlyProcessedBookmarks.get(key);
@@ -8766,7 +8779,7 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
               name: e.name,
               url: e.url,
               icon: e.icon || null,
-              iconUrl: e.iconUrl || null,
+              iconUrl: sanitizeIconUrlForExtensionCache(e.iconUrl, e.url),
               categories: e.categories || [],
               folderIds,
               folderId: folderIds[0] || null,
@@ -8821,6 +8834,7 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
           }
         } else if (type === "APP_DIRECTORY_INGEST_PENDING" && Array.isArray(entries) && entries.length > 0) {
           let addedCount = 0;
+          let lastAddedName = "";
           for (const raw of entries) {
             const item = migrateEntry(raw);
             if (!item) continue;
@@ -8832,6 +8846,7 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
             if (!exists) {
               state.entries.unshift(item);
               addedCount++;
+              lastAddedName = item.name;
             }
           }
           if (addedCount > 0) {
@@ -8839,7 +8854,11 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
             if (currentOnDataChanged) {
               currentOnDataChanged();
             }
-            showToast(`Imported ${addedCount} bookmark${addedCount !== 1 ? "s" : ""} from extension!`);
+            if (addedCount === 1 && lastAddedName) {
+              showToast(`Added "${lastAddedName}" from extension!`);
+            } else {
+              showToast(`Imported ${addedCount} bookmarks from extension!`);
+            }
           }
           if (typeof window !== "undefined" && typeof window.postMessage === "function") {
             window.postMessage({

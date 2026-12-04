@@ -349,6 +349,33 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
     SETTINGS_USE_DECISION_FAST_PATH: "ad_use_decision_fast_path",
     SETTINGS_DECISION_THRESHOLD: "ad_decision_threshold"
   };
+  var MAX_CACHED_DATA_URI_LENGTH = 8192;
+  function sanitizeCachedIconUrl(iconUrl, entryUrl) {
+    if (typeof iconUrl !== "string" || !iconUrl) return null;
+    if (iconUrl.startsWith("data:") && iconUrl.length > MAX_CACHED_DATA_URI_LENGTH) {
+      if (entryUrl) {
+        try {
+          const origin = new URL(entryUrl).origin;
+          return `https://t1.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=${encodeURIComponent(origin)}&size=64`;
+        } catch {
+          return null;
+        }
+      }
+      return null;
+    }
+    return iconUrl;
+  }
+  function createSafeSendResponse(sendResponse) {
+    let responded = false;
+    return (response) => {
+      if (responded) return;
+      responded = true;
+      try {
+        sendResponse(response);
+      } catch (_) {
+      }
+    };
+  }
   function isAppDirectoryTab(url, title) {
     if (!url) return false;
     const u = url.toLowerCase();
@@ -357,15 +384,6 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
     const isLocalhost = (u.includes("localhost:") || u.includes("127.0.0.1:")) && (t.includes("app directory") || u.includes("index.html"));
     const isHosted = u.includes("smooth-harbor-jsy6.here.now");
     return isFile || isLocalhost || isHosted;
-  }
-  function getOriginKey(url) {
-    if (!url) return "unknown";
-    if (url.startsWith("file://")) return "file://";
-    try {
-      return new URL(url).origin;
-    } catch {
-      return url;
-    }
   }
   chrome.runtime.onInstalled.addListener(async () => {
     try {
@@ -459,260 +477,321 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
     }
   });
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-    if (!message || typeof message !== "object") return;
+    if (!message || typeof message !== "object") return false;
+    const safeSendResponse = createSafeSendResponse(sendResponse);
     switch (message.type) {
       case "GET_APP_DIRECTORY_STATE": {
-        chrome.storage.local.get([
-          STORAGE_KEYS.CACHED_FOLDERS,
-          STORAGE_KEYS.CACHED_CATEGORIES,
-          STORAGE_KEYS.CACHED_ENTRIES
-        ], (res) => {
-          sendResponse({
-            folders: res[STORAGE_KEYS.CACHED_FOLDERS] || [],
-            categories: res[STORAGE_KEYS.CACHED_CATEGORIES] || [],
-            entries: res[STORAGE_KEYS.CACHED_ENTRIES] || []
-          });
-        });
+        (async () => {
+          try {
+            const res = await chrome.storage.local.get([
+              STORAGE_KEYS.CACHED_FOLDERS,
+              STORAGE_KEYS.CACHED_CATEGORIES,
+              STORAGE_KEYS.CACHED_ENTRIES
+            ]);
+            safeSendResponse({
+              folders: res[STORAGE_KEYS.CACHED_FOLDERS] || [],
+              categories: res[STORAGE_KEYS.CACHED_CATEGORIES] || [],
+              entries: res[STORAGE_KEYS.CACHED_ENTRIES] || []
+            });
+          } catch (err) {
+            console.warn("[AppDirectory] GET_APP_DIRECTORY_STATE failed:", err);
+            safeSendResponse({
+              folders: [],
+              categories: [],
+              entries: [],
+              error: err?.message || "Failed to load state"
+            });
+          }
+        })();
         return true;
       }
       case "CACHE_APP_DIRECTORY_STATE": {
-        const toSet = {
-          [STORAGE_KEYS.CACHED_FOLDERS]: message.folders || [],
-          [STORAGE_KEYS.CACHED_CATEGORIES]: message.categories || []
-        };
-        if (Array.isArray(message.entries)) {
-          toSet[STORAGE_KEYS.CACHED_ENTRIES] = message.entries;
-        }
-        chrome.storage.local.set(toSet);
-        sendResponse({ success: true });
-        return false;
+        (async () => {
+          try {
+            const toSet = {
+              [STORAGE_KEYS.CACHED_FOLDERS]: message.folders || [],
+              [STORAGE_KEYS.CACHED_CATEGORIES]: message.categories || []
+            };
+            if (Array.isArray(message.entries)) {
+              toSet[STORAGE_KEYS.CACHED_ENTRIES] = message.entries.map(
+                (entry) => entry && typeof entry === "object" ? { ...entry, iconUrl: sanitizeCachedIconUrl(entry.iconUrl, entry.url) } : entry
+              );
+            }
+            await chrome.storage.local.set(toSet);
+            safeSendResponse({ success: true });
+          } catch (err) {
+            console.warn("[AppDirectory] CACHE_APP_DIRECTORY_STATE failed:", err);
+            safeSendResponse({
+              success: false,
+              error: err?.message || "Failed to cache App Directory state"
+            });
+          }
+        })();
+        return true;
       }
       case "GET_SETTINGS": {
-        chrome.storage.local.get([
-          STORAGE_KEYS.SETTINGS_GEMINI_KEY,
-          STORAGE_KEYS.SETTINGS_GEMINI_MODEL,
-          STORAGE_KEYS.SETTINGS_GEMINI_FALLBACK_MODELS,
-          STORAGE_KEYS.SETTINGS_DISCOVERED_MODELS,
-          STORAGE_KEYS.SETTINGS_BRAVE_KEY,
-          STORAGE_KEYS.SETTINGS_AUTO_CLASSIFY,
-          STORAGE_KEYS.SETTINGS_USE_DECISION_FAST_PATH,
-          STORAGE_KEYS.SETTINGS_DECISION_THRESHOLD
-        ], (res) => {
-          sendResponse({
-            geminiApiKey: res[STORAGE_KEYS.SETTINGS_GEMINI_KEY] || "",
-            geminiModel: res[STORAGE_KEYS.SETTINGS_GEMINI_MODEL] || "gemini-2.5-flash",
-            geminiFallbackModels: res[STORAGE_KEYS.SETTINGS_GEMINI_FALLBACK_MODELS] || ["gemini-2.5-flash-lite"],
-            discoveredModels: res[STORAGE_KEYS.SETTINGS_DISCOVERED_MODELS] || [],
-            braveApiKey: res[STORAGE_KEYS.SETTINGS_BRAVE_KEY] || "",
-            autoClassify: res[STORAGE_KEYS.SETTINGS_AUTO_CLASSIFY] !== false,
-            useDecisionFastPath: res[STORAGE_KEYS.SETTINGS_USE_DECISION_FAST_PATH] !== false,
-            decisionConfidenceThreshold: typeof res[STORAGE_KEYS.SETTINGS_DECISION_THRESHOLD] === "number" ? res[STORAGE_KEYS.SETTINGS_DECISION_THRESHOLD] : 0.75
-          });
-        });
+        (async () => {
+          try {
+            const res = await chrome.storage.local.get([
+              STORAGE_KEYS.SETTINGS_GEMINI_KEY,
+              STORAGE_KEYS.SETTINGS_GEMINI_MODEL,
+              STORAGE_KEYS.SETTINGS_GEMINI_FALLBACK_MODELS,
+              STORAGE_KEYS.SETTINGS_DISCOVERED_MODELS,
+              STORAGE_KEYS.SETTINGS_BRAVE_KEY,
+              STORAGE_KEYS.SETTINGS_AUTO_CLASSIFY,
+              STORAGE_KEYS.SETTINGS_USE_DECISION_FAST_PATH,
+              STORAGE_KEYS.SETTINGS_DECISION_THRESHOLD
+            ]);
+            safeSendResponse({
+              geminiApiKey: res[STORAGE_KEYS.SETTINGS_GEMINI_KEY] || "",
+              geminiModel: res[STORAGE_KEYS.SETTINGS_GEMINI_MODEL] || "gemini-2.5-flash",
+              geminiFallbackModels: res[STORAGE_KEYS.SETTINGS_GEMINI_FALLBACK_MODELS] || ["gemini-2.5-flash-lite"],
+              discoveredModels: res[STORAGE_KEYS.SETTINGS_DISCOVERED_MODELS] || [],
+              braveApiKey: res[STORAGE_KEYS.SETTINGS_BRAVE_KEY] || "",
+              autoClassify: res[STORAGE_KEYS.SETTINGS_AUTO_CLASSIFY] !== false,
+              useDecisionFastPath: res[STORAGE_KEYS.SETTINGS_USE_DECISION_FAST_PATH] !== false,
+              decisionConfidenceThreshold: typeof res[STORAGE_KEYS.SETTINGS_DECISION_THRESHOLD] === "number" ? res[STORAGE_KEYS.SETTINGS_DECISION_THRESHOLD] : 0.75
+            });
+          } catch (err) {
+            console.warn("[AppDirectory] GET_SETTINGS failed:", err);
+            safeSendResponse({
+              geminiApiKey: "",
+              geminiModel: "gemini-2.5-flash",
+              geminiFallbackModels: ["gemini-2.5-flash-lite"],
+              discoveredModels: [],
+              braveApiKey: "",
+              autoClassify: true,
+              useDecisionFastPath: true,
+              decisionConfidenceThreshold: 0.75
+            });
+          }
+        })();
         return true;
       }
       case "SAVE_SETTINGS": {
-        const s = message.settings || {};
-        const toSet = {
-          [STORAGE_KEYS.SETTINGS_GEMINI_KEY]: s.geminiApiKey || "",
-          [STORAGE_KEYS.SETTINGS_GEMINI_MODEL]: s.geminiModel || "gemini-2.5-flash",
-          [STORAGE_KEYS.SETTINGS_BRAVE_KEY]: s.braveApiKey || "",
-          [STORAGE_KEYS.SETTINGS_AUTO_CLASSIFY]: s.autoClassify !== false,
-          [STORAGE_KEYS.SETTINGS_USE_DECISION_FAST_PATH]: s.useDecisionFastPath !== false
-        };
-        if (typeof s.decisionConfidenceThreshold === "number") {
-          toSet[STORAGE_KEYS.SETTINGS_DECISION_THRESHOLD] = s.decisionConfidenceThreshold;
-        }
-        if (Array.isArray(s.geminiFallbackModels)) {
-          toSet[STORAGE_KEYS.SETTINGS_GEMINI_FALLBACK_MODELS] = s.geminiFallbackModels;
-        }
-        if (Array.isArray(s.discoveredModels)) {
-          toSet[STORAGE_KEYS.SETTINGS_DISCOVERED_MODELS] = s.discoveredModels;
-        }
-        chrome.storage.local.set(toSet, () => {
-          sendResponse({ success: true });
-        });
+        (async () => {
+          try {
+            const s = message.settings || {};
+            const toSet = {
+              [STORAGE_KEYS.SETTINGS_GEMINI_KEY]: s.geminiApiKey || "",
+              [STORAGE_KEYS.SETTINGS_GEMINI_MODEL]: s.geminiModel || "gemini-2.5-flash",
+              [STORAGE_KEYS.SETTINGS_BRAVE_KEY]: s.braveApiKey || "",
+              [STORAGE_KEYS.SETTINGS_AUTO_CLASSIFY]: s.autoClassify !== false,
+              [STORAGE_KEYS.SETTINGS_USE_DECISION_FAST_PATH]: s.useDecisionFastPath !== false
+            };
+            if (typeof s.decisionConfidenceThreshold === "number") {
+              toSet[STORAGE_KEYS.SETTINGS_DECISION_THRESHOLD] = s.decisionConfidenceThreshold;
+            }
+            if (Array.isArray(s.geminiFallbackModels)) {
+              toSet[STORAGE_KEYS.SETTINGS_GEMINI_FALLBACK_MODELS] = s.geminiFallbackModels;
+            }
+            if (Array.isArray(s.discoveredModels)) {
+              toSet[STORAGE_KEYS.SETTINGS_DISCOVERED_MODELS] = s.discoveredModels;
+            }
+            await chrome.storage.local.set(toSet);
+            safeSendResponse({ success: true });
+          } catch (err) {
+            console.warn("[AppDirectory] SAVE_SETTINGS failed:", err);
+            safeSendResponse({ success: false, error: err?.message || "Failed to save settings" });
+          }
+        })();
         return true;
       }
       case "CLASSIFY_WEBSITE": {
         const pageContext = message.pageContext;
         const availableCategories = Array.isArray(message.availableCategories) ? message.availableCategories : [];
         const forceSearch = !!message.forceSearch;
-        executeClassificationWorkflow(pageContext, availableCategories, forceSearch).then((result) => sendResponse(result)).catch((err) => {
-          sendResponse({ success: false, error: err?.message || "UNKNOWN_ERROR", recommendedTags: [] });
+        executeClassificationWorkflow(pageContext, availableCategories, forceSearch).then((result) => safeSendResponse(result)).catch((err) => {
+          safeSendResponse({ success: false, error: err?.message || "UNKNOWN_ERROR", recommendedTags: [] });
         });
         return true;
       }
       case "GET_PENDING_BOOKMARKS": {
         const origin = typeof message.origin === "string" ? message.origin : "";
-        chrome.storage.local.get([STORAGE_KEYS.PENDING_BOOKMARKS], (res) => {
-          const stored = res[STORAGE_KEYS.PENDING_BOOKMARKS];
-          const rawQueue = Array.isArray(stored) ? stored : [];
-          const now = Date.now();
-          const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1e3;
-          const pendingEntries = [];
-          for (const item of rawQueue) {
-            if (!item) continue;
-            const isStructured = item.entry && typeof item.timestamp === "number";
-            const entryData = isStructured ? item.entry : item;
-            const timestamp = isStructured ? item.timestamp : now;
-            const ingestedByOrigins = isStructured && Array.isArray(item.ingestedByOrigins) ? item.ingestedByOrigins : [];
-            if (now - timestamp > SEVEN_DAYS_MS) continue;
-            if (!origin || !ingestedByOrigins.includes(origin)) {
-              pendingEntries.push(entryData);
+        (async () => {
+          try {
+            const res = await chrome.storage.local.get([STORAGE_KEYS.PENDING_BOOKMARKS]);
+            const stored = res[STORAGE_KEYS.PENDING_BOOKMARKS];
+            const rawQueue = Array.isArray(stored) ? stored : [];
+            const now = Date.now();
+            const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1e3;
+            const pendingEntries = [];
+            for (const item of rawQueue) {
+              if (!item) continue;
+              const isStructured = item.entry && typeof item.timestamp === "number";
+              const entryData = isStructured ? item.entry : item;
+              const timestamp = isStructured ? item.timestamp : now;
+              const ingestedByOrigins = isStructured && Array.isArray(item.ingestedByOrigins) ? item.ingestedByOrigins : [];
+              if (now - timestamp > SEVEN_DAYS_MS) continue;
+              if (!origin || !ingestedByOrigins.includes(origin)) {
+                pendingEntries.push(entryData);
+              }
             }
+            safeSendResponse({ pendingEntries });
+          } catch (err) {
+            console.warn("[AppDirectory] GET_PENDING_BOOKMARKS failed:", err);
+            safeSendResponse({ pendingEntries: [], error: err?.message || "Failed to read pending bookmarks" });
           }
-          sendResponse({ pendingEntries });
-        });
+        })();
         return true;
       }
       case "MARK_PENDING_INGESTED": {
         const origin = typeof message.origin === "string" ? message.origin : "";
         const entryIds = Array.isArray(message.entryIds) ? message.entryIds : [];
-        chrome.storage.local.get([STORAGE_KEYS.PENDING_BOOKMARKS], (res) => {
-          const stored = res[STORAGE_KEYS.PENDING_BOOKMARKS];
-          const rawQueue = Array.isArray(stored) ? stored : [];
-          const now = Date.now();
-          const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1e3;
-          const updatedQueue = [];
-          for (const item of rawQueue) {
-            if (!item) continue;
-            const isStructured = item.entry && typeof item.timestamp === "number";
-            const entryData = isStructured ? item.entry : item;
-            const timestamp = isStructured ? item.timestamp : now;
-            const ingestedByOrigins = isStructured && Array.isArray(item.ingestedByOrigins) ? [...item.ingestedByOrigins] : [];
-            if (now - timestamp > SEVEN_DAYS_MS) continue;
-            const isMatch = entryIds.length === 0 || entryIds.includes(entryData.id);
-            if (isMatch && origin && !ingestedByOrigins.includes(origin)) {
-              ingestedByOrigins.push(origin);
+        (async () => {
+          try {
+            const res = await chrome.storage.local.get([STORAGE_KEYS.PENDING_BOOKMARKS]);
+            const stored = res[STORAGE_KEYS.PENDING_BOOKMARKS];
+            const rawQueue = Array.isArray(stored) ? stored : [];
+            const now = Date.now();
+            const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1e3;
+            const updatedQueue = [];
+            for (const item of rawQueue) {
+              if (!item) continue;
+              const isStructured = item.entry && typeof item.timestamp === "number";
+              const entryData = isStructured ? item.entry : item;
+              const timestamp = isStructured ? item.timestamp : now;
+              const ingestedByOrigins = isStructured && Array.isArray(item.ingestedByOrigins) ? [...item.ingestedByOrigins] : [];
+              if (now - timestamp > SEVEN_DAYS_MS) continue;
+              const isMatch = entryIds.length === 0 || entryIds.includes(entryData.id);
+              if (isMatch && origin && !ingestedByOrigins.includes(origin)) {
+                ingestedByOrigins.push(origin);
+              }
+              if (ingestedByOrigins.length < 2) {
+                updatedQueue.push({
+                  entry: entryData,
+                  timestamp,
+                  ingestedByOrigins
+                });
+              }
             }
-            if (ingestedByOrigins.length < 2) {
-              updatedQueue.push({
-                entry: entryData,
-                timestamp,
-                ingestedByOrigins
-              });
-            }
+            await chrome.storage.local.set({ [STORAGE_KEYS.PENDING_BOOKMARKS]: updatedQueue });
+            safeSendResponse({ success: true, remaining: updatedQueue.length });
+          } catch (err) {
+            console.warn("[AppDirectory] MARK_PENDING_INGESTED failed:", err);
+            safeSendResponse({ success: false, error: err?.message || "Failed to update pending queue" });
           }
-          chrome.storage.local.set({ [STORAGE_KEYS.PENDING_BOOKMARKS]: updatedQueue }, () => {
-            sendResponse({ success: true, remaining: updatedQueue.length });
-          });
-        });
+        })();
         return true;
       }
       case "CLEAR_PENDING_BOOKMARKS": {
-        chrome.storage.local.set({ [STORAGE_KEYS.PENDING_BOOKMARKS]: [] }, () => {
-          sendResponse({ success: true });
-        });
+        (async () => {
+          try {
+            await chrome.storage.local.set({ [STORAGE_KEYS.PENDING_BOOKMARKS]: [] });
+            safeSendResponse({ success: true });
+          } catch (err) {
+            console.warn("[AppDirectory] CLEAR_PENDING_BOOKMARKS failed:", err);
+            safeSendResponse({ success: false, error: err?.message || "Failed to clear pending bookmarks" });
+          }
+        })();
         return true;
       }
       case "SAVE_BOOKMARK": {
         (async () => {
-          const entry = message.entry;
-          if (!entry) {
-            sendResponse({ success: false, error: "No entry provided" });
-            return;
-          }
-          if (Array.isArray(entry.categories) && entry.categories.length > 0) {
-            chrome.storage.local.get([STORAGE_KEYS.CACHED_CATEGORIES], (catRes) => {
-              const rawCats = catRes[STORAGE_KEYS.CACHED_CATEGORIES];
-              const existingCats = Array.isArray(rawCats) ? [...rawCats] : [];
-              let updated = false;
-              for (const cat of entry.categories) {
-                const trimmed = (cat || "").trim();
-                if (trimmed && !existingCats.includes(trimmed)) {
-                  existingCats.push(trimmed);
-                  updated = true;
-                }
+          try {
+            const entry = message.entry;
+            if (!entry) {
+              safeSendResponse({ success: false, error: "No entry provided" });
+              return;
+            }
+            const currentData = await chrome.storage.local.get([STORAGE_KEYS.PENDING_BOOKMARKS]);
+            const rawQueue = Array.isArray(currentData[STORAGE_KEYS.PENDING_BOOKMARKS]) ? currentData[STORAGE_KEYS.PENDING_BOOKMARKS] : [];
+            const now = Date.now();
+            const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1e3;
+            const queue = rawQueue.filter((item) => {
+              if (!item) return false;
+              if (typeof item.timestamp === "number" && now - item.timestamp > SEVEN_DAYS_MS) {
+                return false;
               }
-              if (updated) {
-                existingCats.sort((a, b) => a.localeCompare(b));
-                chrome.storage.local.set({ [STORAGE_KEYS.CACHED_CATEGORIES]: existingCats });
-              }
+              return true;
             });
-          }
-          chrome.storage.local.get([STORAGE_KEYS.CACHED_ENTRIES], (entRes) => {
-            const rawEntries = entRes[STORAGE_KEYS.CACHED_ENTRIES];
-            const entriesList = Array.isArray(rawEntries) ? [...rawEntries] : [];
-            const existingIdx = entriesList.findIndex((e) => e.id === entry.id || e.url === entry.url);
-            const folderIds = getEntryFolderIds(entry);
-            const cachedItem = {
-              id: entry.id,
-              name: entry.name,
-              url: entry.url,
-              icon: entry.icon || null,
-              iconUrl: entry.iconUrl || null,
-              categories: entry.categories || [],
-              folderIds,
-              folderId: folderIds[0] || null,
-              hiddenFromMain: folderIds.length > 0 && Boolean(entry.hiddenFromMain),
-              dateAdded: entry.dateAdded,
-              description: entry.description || "",
-              visitCount: entry.visitCount || 0,
-              isFavorite: !!entry.isFavorite
-            };
-            if (existingIdx !== -1) {
-              entriesList[existingIdx] = cachedItem;
-            } else {
-              entriesList.unshift(cachedItem);
-            }
-            chrome.storage.local.set({ [STORAGE_KEYS.CACHED_ENTRIES]: entriesList });
-          });
-          const tabs = await chrome.tabs.query({});
-          const appDirTabs = tabs.filter((t) => isAppDirectoryTab(t.url, t.title));
-          const deliveredOrigins = [];
-          if (appDirTabs.length > 0) {
-            const results = await Promise.allSettled(
-              appDirTabs.map(async (tab) => {
-                if (!tab.id) throw new Error("No tab id");
-                const resp = await Promise.race([
-                  chrome.tabs.sendMessage(tab.id, {
-                    type: "SAVE_BOOKMARK_DIRECT",
-                    entry
-                  }),
-                  new Promise(
-                    (_, reject) => setTimeout(() => reject(new Error("Tab message timeout")), 2e3)
-                  )
-                ]);
-                if (resp && resp.success) {
-                  return getOriginKey(tab.url);
-                }
-                throw new Error("Tab did not acknowledge save");
-              })
-            );
-            for (const r of results) {
-              if (r.status === "fulfilled" && r.value) {
-                if (!deliveredOrigins.includes(r.value)) {
-                  deliveredOrigins.push(r.value);
-                }
-              }
-            }
-          }
-          const currentData = await chrome.storage.local.get([STORAGE_KEYS.PENDING_BOOKMARKS]);
-          const queue = Array.isArray(currentData[STORAGE_KEYS.PENDING_BOOKMARKS]) ? [...currentData[STORAGE_KEYS.PENDING_BOOKMARKS]] : [];
-          if (deliveredOrigins.length < 2) {
             queue.push({
               entry,
-              timestamp: Date.now(),
-              ingestedByOrigins: deliveredOrigins
+              timestamp: now,
+              ingestedByOrigins: []
             });
             if (queue.length > 100) {
               queue.splice(0, queue.length - 100);
             }
             await chrome.storage.local.set({ [STORAGE_KEYS.PENDING_BOOKMARKS]: queue });
-          }
-          if (deliveredOrigins.length > 0) {
-            sendResponse({
-              success: true,
-              direct: true,
-              tabCount: deliveredOrigins.length,
-              deliveredOrigins
-            });
-          } else {
-            sendResponse({
-              success: true,
-              queued: true,
-              pendingCount: queue.length
+            if (Array.isArray(entry.categories) && entry.categories.length > 0) {
+              try {
+                const catRes = await chrome.storage.local.get([STORAGE_KEYS.CACHED_CATEGORIES]);
+                const rawCats = catRes[STORAGE_KEYS.CACHED_CATEGORIES];
+                const existingCats = Array.isArray(rawCats) ? [...rawCats] : [];
+                let updated = false;
+                for (const cat of entry.categories) {
+                  const trimmed = (cat || "").trim();
+                  if (trimmed && !existingCats.includes(trimmed)) {
+                    existingCats.push(trimmed);
+                    updated = true;
+                  }
+                }
+                if (updated) {
+                  existingCats.sort((a, b) => a.localeCompare(b));
+                  await chrome.storage.local.set({ [STORAGE_KEYS.CACHED_CATEGORIES]: existingCats });
+                }
+              } catch (catErr) {
+                console.warn("[AppDirectory] Failed to update cached categories:", catErr);
+              }
+            }
+            try {
+              const entRes = await chrome.storage.local.get([STORAGE_KEYS.CACHED_ENTRIES]);
+              const rawEntries = entRes[STORAGE_KEYS.CACHED_ENTRIES];
+              const entriesList = Array.isArray(rawEntries) ? [...rawEntries] : [];
+              const existingIdx = entriesList.findIndex((e) => e.id === entry.id || e.url === entry.url);
+              const folderIds = getEntryFolderIds(entry);
+              const cachedItem = {
+                id: entry.id,
+                name: entry.name,
+                url: entry.url,
+                icon: entry.icon || null,
+                iconUrl: sanitizeCachedIconUrl(entry.iconUrl, entry.url),
+                categories: entry.categories || [],
+                folderIds,
+                folderId: folderIds[0] || null,
+                hiddenFromMain: folderIds.length > 0 && Boolean(entry.hiddenFromMain),
+                dateAdded: entry.dateAdded,
+                description: entry.description || "",
+                visitCount: entry.visitCount || 0,
+                isFavorite: !!entry.isFavorite
+              };
+              if (existingIdx !== -1) {
+                entriesList[existingIdx] = cachedItem;
+              } else {
+                entriesList.unshift(cachedItem);
+              }
+              await chrome.storage.local.set({ [STORAGE_KEYS.CACHED_ENTRIES]: entriesList });
+            } catch (cacheErr) {
+              console.warn("[AppDirectory] Failed to update cached entries:", cacheErr);
+            }
+            let openAppDirTabCount = 0;
+            try {
+              const tabs = await chrome.tabs.query({});
+              openAppDirTabCount = tabs.filter(
+                (t) => isAppDirectoryTab(t.url, t.title) && !t.discarded
+              ).length;
+            } catch (_) {
+            }
+            if (openAppDirTabCount > 0) {
+              safeSendResponse({
+                success: true,
+                direct: true,
+                tabCount: openAppDirTabCount,
+                pendingCount: queue.length
+              });
+            } else {
+              safeSendResponse({
+                success: true,
+                queued: true,
+                pendingCount: queue.length
+              });
+            }
+          } catch (err) {
+            console.error("[AppDirectory] SAVE_BOOKMARK failed:", err);
+            safeSendResponse({
+              success: false,
+              error: err?.message || "Failed to save bookmark"
             });
           }
         })();
@@ -723,21 +802,25 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
         const mode = message.mode;
         const id = typeof message.id === "string" ? message.id : "";
         if (!url) {
-          sendResponse({ success: false, error: "No URL provided" });
+          safeSendResponse({ success: false, error: "No URL provided" });
           return false;
         }
-        chrome.storage.local.get([STORAGE_KEYS.CACHED_ENTRIES], (entRes) => {
-          const rawEntries = entRes[STORAGE_KEYS.CACHED_ENTRIES];
-          const entriesList = Array.isArray(rawEntries) ? [...rawEntries] : [];
-          const existingIdx = entriesList.findIndex((e) => id && e.id === id || e.url === url);
-          if (existingIdx !== -1) {
-            entriesList[existingIdx] = {
-              ...entriesList[existingIdx],
-              visitCount: (entriesList[existingIdx].visitCount || 0) + 1
-            };
-            chrome.storage.local.set({ [STORAGE_KEYS.CACHED_ENTRIES]: entriesList });
+        (async () => {
+          try {
+            const entRes = await chrome.storage.local.get([STORAGE_KEYS.CACHED_ENTRIES]);
+            const rawEntries = entRes[STORAGE_KEYS.CACHED_ENTRIES];
+            const entriesList = Array.isArray(rawEntries) ? [...rawEntries] : [];
+            const existingIdx = entriesList.findIndex((e) => id && e.id === id || e.url === url);
+            if (existingIdx !== -1) {
+              entriesList[existingIdx] = {
+                ...entriesList[existingIdx],
+                visitCount: (entriesList[existingIdx].visitCount || 0) + 1
+              };
+              await chrome.storage.local.set({ [STORAGE_KEYS.CACHED_ENTRIES]: entriesList });
+            }
+          } catch (_) {
           }
-        });
+        })();
         (async () => {
           try {
             const tabs = await chrome.tabs.query({});
@@ -775,7 +858,7 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
             index: senderTab ? senderTab.index + 1 : void 0
           });
         }
-        sendResponse({ success: true });
+        safeSendResponse({ success: true });
         return false;
       }
       default:

@@ -339,7 +339,7 @@ function renderPaletteModal(
 
       targetInfoEl.innerHTML = `
         <div class="ad-palette-target-icon">
-          ${isImg ? `<img src="${escapeHtml(iconSrc)}" alt="" onerror="this.parentElement.textContent='🌐'">` : (iconSrc || '📁')}
+          ${isImg ? `<img src="${escapeHtml(iconSrc)}" alt="">` : (iconSrc || '📁')}
         </div>
         <div class="ad-palette-target-meta">
           <div class="ad-palette-target-title">${escapeHtml(bookmark.name || 'Untitled')}</div>
@@ -350,6 +350,15 @@ function renderPaletteModal(
           ${entryFolders.map((folder) => `<span class="ad-palette-folder-badge" style="${folder.color ? `background:${folder.color}1c; color:${folder.color}; border-color:${folder.color}40;` : ''}">${escapeHtml(folder.icon || '📁')} ${escapeHtml(folder.name)}</span>`).join('')}
         </div>
       `;
+
+      const targetIconImg = targetInfoEl.querySelector<HTMLImageElement>('.ad-palette-target-icon img');
+      if (targetIconImg) {
+        targetIconImg.addEventListener('error', () => {
+          if (targetIconImg.parentElement) {
+            targetIconImg.parentElement.textContent = '🌐';
+          }
+        }, { once: true });
+      }
     }
 
     updateActionSelection();
@@ -373,12 +382,17 @@ function renderPaletteModal(
     if (!bookmark || !bookmark.url) return;
 
     try {
-      chrome.runtime.sendMessage({
-        type: 'OPEN_BOOKMARK_URL',
-        url: bookmark.url,
-        mode,
-        id: bookmark.id
-      });
+      chrome.runtime.sendMessage(
+        {
+          type: 'OPEN_BOOKMARK_URL',
+          url: bookmark.url,
+          mode,
+          id: bookmark.id
+        },
+        () => {
+          void chrome.runtime?.lastError;
+        }
+      );
     } catch (_) {}
 
     if (mode === 'background-tab') {
@@ -513,7 +527,7 @@ function renderPaletteModal(
 
       row.innerHTML = `
         <div class="ad-palette-item-icon">
-          ${isImg ? `<img src="${escapeHtml(iconSrc)}" alt="" onerror="this.parentElement.textContent='🌐'">` : (iconSrc || '📁')}
+          ${isImg ? `<img src="${escapeHtml(iconSrc)}" alt="">` : (iconSrc || '📁')}
         </div>
         <div class="ad-palette-item-info">
           <div class="ad-palette-item-title-row">
@@ -533,6 +547,15 @@ function renderPaletteModal(
           <button type="button" class="ad-palette-quick-btn" data-mode="background-tab" title="Open in Background Tab (Shift+Enter)">⧉</button>
         </div>
       `;
+
+      const rowIconImg = row.querySelector<HTMLImageElement>('.ad-palette-item-icon img');
+      if (rowIconImg) {
+        rowIconImg.addEventListener('error', () => {
+          if (rowIconImg.parentElement) {
+            rowIconImg.parentElement.textContent = '🌐';
+          }
+        }, { once: true });
+      }
 
       // Quick action button clicks
       row.querySelectorAll('.ad-palette-quick-btn').forEach((btn) => {

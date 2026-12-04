@@ -49,6 +49,20 @@ function normalizeUrlForExactComparison(rawUrl: string): string {
   }
 }
 
+function attachFaviconFallback(img: HTMLImageElement | null, fallbackHost: string): void {
+  if (!img) return;
+  img.addEventListener('error', () => {
+    if (!img.dataset.fallbackTried && fallbackHost) {
+      img.dataset.fallbackTried = '1';
+      img.src = `https://icons.duckduckgo.com/ip3/${encodeURIComponent(fallbackHost)}.ico`;
+      return;
+    }
+    if (img.parentElement) {
+      img.parentElement.textContent = '🌐';
+    }
+  });
+}
+
 function detectFavicon(): string {
   const links = Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel*="icon"]'));
   const appleIcon = links.find((l) => l.rel.includes('apple-touch-icon'));
@@ -199,7 +213,7 @@ function renderModal(
       <div class="ad-modal-body">
         <div class="ad-field-row">
           <div class="ad-icon-preview-box" title="Website Icon">
-            <img class="ad-icon-img" src="${escapeHtml(initialIcon)}" alt="" onerror="this.src='https://icons.duckduckgo.com/ip3/${window.location.hostname}.ico'">
+            <img class="ad-icon-img" src="${escapeHtml(initialIcon)}" alt="">
           </div>
           <div class="ad-form-group">
             <label class="ad-form-label" for="ad-name-input">Website Name</label>
@@ -256,6 +270,8 @@ function renderModal(
           <textarea id="ad-desc-input" class="ad-textarea" placeholder="Add optional notes...">${escapeHtml(initialDesc)}</textarea>
         </div>
       </div>
+
+      <div class="ad-save-error" id="ad-save-error" role="alert" style="display:none;"></div>
 
       <div class="ad-modal-footer">
         <span class="ad-shortcut-hint"><kbd>Alt+A</kbd> / <kbd>Alt+S</kbd> to open &bull; <kbd>Ctrl+Enter</kbd> to save</span>
@@ -328,7 +344,7 @@ function renderModal(
           <div class="ad-duplicate-card">
             <div class="ad-duplicate-card-header">
               <div class="ad-duplicate-card-icon">
-                ${matchedEntry.iconUrl ? `<img src="${escapeHtml(matchedEntry.iconUrl)}" alt="" onerror="this.src='https://icons.duckduckgo.com/ip3/${window.location.hostname}.ico'">` : (matchedEntry.icon || '📁')}
+                ${matchedEntry.iconUrl ? `<img src="${escapeHtml(matchedEntry.iconUrl)}" alt="">` : (matchedEntry.icon || '📁')}
               </div>
               <div class="ad-duplicate-card-meta">
                 <div class="ad-duplicate-entry-title">${escapeHtml(matchedEntry.name || 'Untitled')}</div>
@@ -378,6 +394,21 @@ function renderModal(
 
   shadow.appendChild(backdrop);
   document.body.appendChild(host);
+
+  attachFaviconFallback(
+    shadow.querySelector<HTMLImageElement>('.ad-icon-preview-box .ad-icon-img'),
+    window.location.hostname
+  );
+  if (matchedEntry?.iconUrl) {
+    let matchedHost = window.location.hostname;
+    try {
+      matchedHost = new URL(matchedEntry.url).hostname || window.location.hostname;
+    } catch (_) {}
+    attachFaviconFallback(
+      shadow.querySelector<HTMLImageElement>('.ad-duplicate-card-icon img'),
+      matchedHost
+    );
+  }
 
   // Trigger animation
   requestAnimationFrame(() => {
@@ -680,6 +711,7 @@ function renderModal(
     closeDuplicateDrawer();
     if (!settingsDrawer) return;
     chrome.runtime.sendMessage({ type: 'GET_SETTINGS' }, (s: ExtensionSettings) => {
+      if (!isExtensionContextValid() || chrome.runtime.lastError) return;
       lastLoadedSettings = s;
       if (geminiKeyInput && s) geminiKeyInput.value = s.geminiApiKey || '';
       if (geminiModelSelect && s) {
@@ -732,6 +764,7 @@ function renderModal(
       };
 
       chrome.runtime.sendMessage({ type: 'SAVE_SETTINGS', settings: newSettings }, () => {
+        if (!isExtensionContextValid() || chrome.runtime.lastError) return;
         closeSettings();
         if (newSettings.geminiApiKey) {
           // If tags were empty, auto-run classification now
@@ -913,7 +946,7 @@ function renderModal(
           },
           (res: ClassificationResult) => {
             if (reclassifyBtn) reclassifyBtn.classList.remove('is-spinning');
-            if (!isExtensionContextValid()) return;
+            if (!isExtensionContextValid() || chrome.runtime.lastError) return;
             handleClassificationResult(res);
           }
         );
@@ -948,7 +981,7 @@ function renderModal(
   // Check settings on open to determine whether to auto-run AI classification
   try {
     chrome.runtime.sendMessage({ type: 'GET_SETTINGS' }, (s: ExtensionSettings) => {
-      if (!isExtensionContextValid()) return;
+      if (!isExtensionContextValid() || chrome.runtime.lastError) return;
       if (s && s.geminiApiKey) {
         if (reclassifyBtn) reclassifyBtn.style.display = 'inline-flex';
 
@@ -981,14 +1014,31 @@ function renderModal(
 
   // ── Save Handler ──────────────────────────────────────────
   const saveBtn = shadow.getElementById('ad-save-btn');
+  const saveErrorEl = shadow.getElementById('ad-save-error');
   let isSaving = false;
+
+  const showSaveError = (msg: string): void => {
+    if (saveErrorEl) {
+      saveErrorEl.textContent = msg;
+      saveErrorEl.style.display = 'block';
+    }
+  };
+
+  const clearSaveError = (): void => {
+    if (saveErrorEl) {
+      saveErrorEl.textContent = '';
+      saveErrorEl.style.display = 'none';
+    }
+  };
 
   const doSave = (): void => {
     if (isSaving) return;
 
+    clearSaveError();
+
     try {
       if (!isExtensionContextValid()) {
-        alert('The extension was reloaded. Please refresh this page to save bookmarks.');
+        showSaveError('The extension was reloaded. Please refresh this page to save bookmarks.');
         return;
       }
     } catch (_) {
@@ -1028,24 +1078,23 @@ function renderModal(
 
     const successOverlay = shadow.getElementById('ad-success-overlay');
     const successSub = shadow.getElementById('ad-success-sub');
+    const saveStartTime = Date.now();
 
-    // Optimistic UI: Immediately show the checkmark overlay with zero latency
+    if (successSub) {
+      successSub.textContent = 'Syncing to your local database...';
+    }
+
+    // Optimistic UI: Immediately show the checkmark overlay while awaiting background confirmation
     if (successOverlay) {
       successOverlay.classList.add('ad-show');
     }
-
-    // Schedule modal close after the user sees the confirmation tick
-    closeTimer = setTimeout(() => {
-      closeModal();
-    }, 750);
 
     try {
       chrome.runtime.sendMessage({ type: 'SAVE_BOOKMARK', entry: newBookmark }, (res) => {
         try {
           if (!isExtensionContextValid()) return;
 
-          // In case of unexpected failure, cancel close timer and display error
-          if (chrome.runtime.lastError || (res && res.success === false)) {
+          if (chrome.runtime.lastError || !res || res.success === false) {
             if (closeTimer) {
               clearTimeout(closeTimer);
               closeTimer = null;
@@ -1053,18 +1102,23 @@ function renderModal(
             if (successOverlay) successOverlay.classList.remove('ad-show');
             isSaving = false;
             const errorMsg = chrome.runtime.lastError?.message || res?.error || 'Failed to save bookmark';
-            alert(`App Directory: ${errorMsg}`);
+            showSaveError(`⚠️ ${errorMsg}`);
             return;
           }
 
-          // Update subtitle dynamically if still open
-          if (successSub && res) {
+          if (successSub) {
             if (res.direct) {
               successSub.textContent = 'Saved directly to your open App Directory tab!';
             } else if (res.queued) {
               successSub.textContent = `Queued (${res.pendingCount || 1} pending) — will sync when App Directory opens.`;
             }
           }
+
+          const elapsed = Date.now() - saveStartTime;
+          const remainingDelay = Math.max(0, 750 - elapsed);
+          closeTimer = setTimeout(() => {
+            closeModal();
+          }, remainingDelay);
         } catch (_) {}
       });
     } catch (err: any) {
@@ -1074,7 +1128,7 @@ function renderModal(
       }
       if (successOverlay) successOverlay.classList.remove('ad-show');
       isSaving = false;
-      alert(`App Directory: ${err?.message || 'Failed to send save request'}`);
+      showSaveError(`⚠️ ${err?.message || 'Failed to send save request'}`);
     }
   };
 
@@ -1125,10 +1179,31 @@ function escapeHtml(str: string): string {
     .replace(/'/g, '&#039;');
 }
 
+// Listen for messages from background script
+const onRuntimeMessage = (
+  message: any,
+  _sender: chrome.runtime.MessageSender,
+  sendResponse: (response?: any) => void
+): boolean | void => {
+  try {
+    if (!isExtensionContextValid()) return;
+    if (message && message.type === 'TOGGLE_INJECTED_MODAL') {
+      toggleModal();
+      sendResponse({ success: true });
+    } else if (message && message.type === 'TOGGLE_PALETTE_MODAL') {
+      togglePaletteModal();
+      sendResponse({ success: true });
+    }
+  } catch (_) {}
+};
+
 // Register global cleanup handler
 (window as any).__APP_DIRECTORY_CLEANUP__ = () => {
   try {
     window.removeEventListener('keydown', handlePageShortcut, true);
+    if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
+      chrome.runtime.onMessage.removeListener(onRuntimeMessage);
+    }
     document.querySelectorAll('#app-directory-modal-host').forEach((node) => node.remove());
     document.querySelectorAll('#app-directory-palette-host').forEach((node) => node.remove());
   } catch (_) {}
@@ -1170,20 +1245,8 @@ function handlePageShortcut(e: KeyboardEvent): void {
 // Attach only to window (capture phase) to prevent double-firing across window and document
 window.addEventListener('keydown', handlePageShortcut, true);
 
-// Listen for messages from background script
 try {
   if (isExtensionContextValid() && chrome.runtime?.onMessage) {
-    chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-      try {
-        if (!isExtensionContextValid()) return;
-        if (message && message.type === 'TOGGLE_INJECTED_MODAL') {
-          toggleModal();
-          sendResponse({ success: true });
-        } else if (message && message.type === 'TOGGLE_PALETTE_MODAL') {
-          togglePaletteModal();
-          sendResponse({ success: true });
-        }
-      } catch (_) {}
-    });
+    chrome.runtime.onMessage.addListener(onRuntimeMessage);
   }
 } catch (_) {}
