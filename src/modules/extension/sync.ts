@@ -2,7 +2,7 @@ import type { BookmarkEntry } from '../../types';
 import { state } from '../../core/state';
 import { saveEntries, migrateEntry } from '../../core/storage';
 import { getAllCategories } from '../categories/manager';
-import { showToast } from '../../utils/dom';
+import { showToast, ensureProtocol } from '../../utils/dom';
 import { syncSettingsFromExtension } from '../settings/manager';
 import { getEntryFolderIds } from '../../utils/collections';
 
@@ -131,12 +131,49 @@ export function initExtensionSync(onDataChanged: () => void): void {
       }
     } else if (type === 'APP_DIRECTORY_INGEST_PENDING' && Array.isArray(entries) && entries.length > 0) {
       let addedCount = 0;
+      let updatedCount = 0;
       let lastAddedName = '';
+      let lastUpdatedName = '';
+
       for (const raw of entries) {
-        const item = migrateEntry(raw);
+        if (!raw || typeof raw !== 'object') continue;
+        const op = raw.__pendingOp === 'update' ? 'update' : 'create';
+        const cleanRaw = { ...raw };
+        delete cleanRaw.__pendingOp;
+
+        if (op === 'update') {
+          if (!cleanRaw.id || !cleanRaw.url) continue;
+          const dedupeKey = `update:${cleanRaw.id}:${cleanRaw.dateModified || cleanRaw.url}`;
+          if (isDuplicateBookmark(dedupeKey)) {
+            continue;
+          }
+          const match = state.entries.find(e => e.id === cleanRaw.id);
+          if (match) {
+            const nextUrl = ensureProtocol(String(cleanRaw.url).trim()) || String(cleanRaw.url).trim();
+            match.url = nextUrl;
+            if (typeof cleanRaw.name === 'string' && cleanRaw.name.trim()) {
+              match.name = cleanRaw.name.trim();
+            }
+            if (typeof cleanRaw.description === 'string') {
+              match.description = cleanRaw.description;
+            }
+            if ('iconUrl' in cleanRaw && cleanRaw.iconUrl) {
+              match.iconUrl = cleanRaw.iconUrl;
+              delete match.icon;
+              match.customIcon = false;
+            }
+            match.dateModified = cleanRaw.dateModified || new Date().toISOString();
+            delete match.health;
+            updatedCount++;
+            lastUpdatedName = match.name;
+          }
+          continue;
+        }
+
+        const item = migrateEntry(cleanRaw);
         if (!item) continue;
         const dedupeKey = item.id || item.url;
-        if (dedupeKey && isDuplicateBookmark(dedupeKey)) {
+        if (dedupeKey && isDuplicateBookmark(`create:${dedupeKey}`)) {
           continue;
         }
         const exists = state.entries.some(e => e.id === item.id || e.url === item.url);
@@ -147,12 +184,18 @@ export function initExtensionSync(onDataChanged: () => void): void {
         }
       }
 
-      if (addedCount > 0) {
+      if (addedCount > 0 || updatedCount > 0) {
         await saveEntries(state.entries);
         if (currentOnDataChanged) {
           currentOnDataChanged();
         }
-        if (addedCount === 1 && lastAddedName) {
+        if (addedCount > 0 && updatedCount > 0) {
+          showToast(`Synced ${addedCount} new & ${updatedCount} updated bookmark${updatedCount !== 1 ? 's' : ''} from extension!`);
+        } else if (updatedCount === 1 && lastUpdatedName) {
+          showToast(`Updated "${lastUpdatedName}" link from extension!`);
+        } else if (updatedCount > 1) {
+          showToast(`Updated ${updatedCount} bookmarks from extension!`);
+        } else if (addedCount === 1 && lastAddedName) {
           showToast(`Added "${lastAddedName}" from extension!`);
         } else {
           showToast(`Imported ${addedCount} bookmarks from extension!`);

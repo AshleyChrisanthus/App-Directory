@@ -887,6 +887,7 @@
   var DEFAULT_RESPONSIVE_UI_CONFIG = {
     locationMode: "auto",
     manualLocation: null,
+    detectedLocation: null,
     skyOverride: "auto",
     weatherEffects: true,
     showWeatherPill: true,
@@ -949,6 +950,14 @@
       { time: "6 PM", temp: 20, code: 1, isDay: false }
     ]
   };
+  function isValidLocationMode(value) {
+    return value === "auto" || value === "once" || value === "manual";
+  }
+  function isValidSavedLocation(value) {
+    if (!value || typeof value !== "object") return false;
+    const candidate = value;
+    return typeof candidate.lat === "number" && Number.isFinite(candidate.lat) && typeof candidate.lon === "number" && Number.isFinite(candidate.lon) && typeof candidate.name === "string" && candidate.name.length > 0;
+  }
   function loadResponsiveUiConfig() {
     try {
       if (typeof localStorage === "undefined") return { ...DEFAULT_RESPONSIVE_UI_CONFIG };
@@ -958,7 +967,9 @@
       return {
         ...DEFAULT_RESPONSIVE_UI_CONFIG,
         ...parsed,
-        manualLocation: parsed.manualLocation && typeof parsed.manualLocation.lat === "number" && typeof parsed.manualLocation.lon === "number" && typeof parsed.manualLocation.name === "string" ? parsed.manualLocation : null
+        locationMode: isValidLocationMode(parsed.locationMode) ? parsed.locationMode : DEFAULT_RESPONSIVE_UI_CONFIG.locationMode,
+        manualLocation: isValidSavedLocation(parsed.manualLocation) ? parsed.manualLocation : null,
+        detectedLocation: isValidSavedLocation(parsed.detectedLocation) ? parsed.detectedLocation : null
       };
     } catch {
       return { ...DEFAULT_RESPONSIVE_UI_CONFIG };
@@ -1139,17 +1150,31 @@
       return [];
     }
   }
-  async function resolveCityName(lat, lon, fallback = "Local") {
+  async function reverseGeocodeLocation(lat, lon, fallback = "Local") {
     try {
       const res = await fetch(
         `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`
       );
-      if (!res.ok) return fallback;
+      if (!res.ok) return { name: fallback, lat, lon };
       const data = await res.json();
-      return data.city || data.locality || data.principalSubdivision || fallback;
+      const name = String(data.city || data.locality || data.principalSubdivision || fallback);
+      const rawRegion = data.principalSubdivision ? String(data.principalSubdivision) : void 0;
+      const region = rawRegion && rawRegion !== name ? rawRegion : void 0;
+      const country = data.countryName ? String(data.countryName) : void 0;
+      return {
+        name,
+        region,
+        country,
+        lat,
+        lon
+      };
     } catch {
-      return fallback;
+      return { name: fallback, lat, lon };
     }
+  }
+  async function resolveCityName(lat, lon, fallback = "Local") {
+    const loc = await reverseGeocodeLocation(lat, lon, fallback);
+    return loc.name;
   }
   function findCurrentHourIndex(hourlyTimes, currentTimeIso) {
     if (!Array.isArray(hourlyTimes) || hourlyTimes.length === 0) return 0;
@@ -1307,6 +1332,8 @@
       __publicField(this, "config", loadResponsiveUiConfig());
       __publicField(this, "weather", loadCachedWeather() || DEFAULT_WEATHER);
       __publicField(this, "isRefreshingWeather", false);
+      __publicField(this, "isDetectingLocation", false);
+      __publicField(this, "locationError", null);
       __publicField(this, "isPopoverOpen", false);
       __publicField(this, "clockTimer", null);
       __publicField(this, "weatherTimer", null);
@@ -1357,6 +1384,8 @@
       this.config = loadResponsiveUiConfig();
       if (!active) {
         this.stopTimers();
+        this.isDetectingLocation = false;
+        this.locationError = null;
         this.isPopoverOpen = false;
         this.lastPolarity = null;
         this.unmountDom();
@@ -1377,6 +1406,7 @@
       }
     }
     async selectManualLocation(loc) {
+      this.locationError = null;
       this.config = {
         ...this.config,
         locationMode: "manual",
@@ -1389,6 +1419,7 @@
       }
     }
     async enableAutoLocation() {
+      this.locationError = null;
       this.config = {
         ...this.config,
         locationMode: "auto"
@@ -1399,15 +1430,90 @@
         this.renderSettingsPanel(this.settingsContainerId);
       }
     }
+    async enableOneTimeLocation() {
+      this.locationError = null;
+      if (this.config.detectedLocation) {
+        this.config = {
+          ...this.config,
+          locationMode: "once"
+        };
+        saveResponsiveUiConfig(this.config);
+        await this.refreshWeather();
+        if (this.settingsContainerId) {
+          this.renderSettingsPanel(this.settingsContainerId);
+        }
+        return;
+      }
+      await this.detectOneTimeLocation();
+    }
+    async detectOneTimeLocation() {
+      if (this.isDetectingLocation) return;
+      this.locationError = null;
+      this.config = {
+        ...this.config,
+        locationMode: "once"
+      };
+      saveResponsiveUiConfig(this.config);
+      if (typeof navigator === "undefined" || !navigator.geolocation) {
+        this.locationError = "Geolocation is not supported in this browser.";
+        if (this.isActive) this.renderWeatherPill();
+        if (this.settingsContainerId) this.renderSettingsPanel(this.settingsContainerId);
+        return;
+      }
+      this.isDetectingLocation = true;
+      if (this.isActive) this.renderWeatherPill();
+      if (this.settingsContainerId) this.renderSettingsPanel(this.settingsContainerId);
+      try {
+        const pos = await new Promise((resolve, reject) => {
+          navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 1e4 });
+        });
+        const loc = await reverseGeocodeLocation(
+          pos.coords.latitude,
+          pos.coords.longitude,
+          "Local"
+        );
+        this.config = {
+          ...this.config,
+          locationMode: "once",
+          detectedLocation: loc
+        };
+        saveResponsiveUiConfig(this.config);
+        this.locationError = null;
+        await this.refreshWeather();
+      } catch (err) {
+        const geoErr = err;
+        switch (geoErr?.code) {
+          case 1:
+            this.locationError = "Location permission denied. Allow access and try again.";
+            break;
+          case 2:
+            this.locationError = "Location unavailable. Please check device location settings.";
+            break;
+          case 3:
+            this.locationError = "Location request timed out. Please try again.";
+            break;
+          default:
+            this.locationError = "Unable to detect your location.";
+            break;
+        }
+      } finally {
+        this.isDetectingLocation = false;
+        if (this.isActive) this.renderWeatherPill();
+        if (this.settingsContainerId) this.renderSettingsPanel(this.settingsContainerId);
+      }
+    }
     async refreshWeather() {
       if (!this.isActive) return;
       this.isRefreshingWeather = true;
       this.renderWeatherPill();
       if (this.settingsContainerId) this.renderSettingsPanel(this.settingsContainerId);
       try {
-        if (this.config.locationMode === "manual" && this.config.manualLocation) {
+        if (this.config.locationMode === "manual") {
           const loc = this.config.manualLocation;
-          this.weather = await fetchLiveWeather(loc.lat, loc.lon, loc.name);
+          this.weather = loc ? await fetchLiveWeather(loc.lat, loc.lon, loc.name) : await fetchLiveWeather();
+        } else if (this.config.locationMode === "once") {
+          const loc = this.config.detectedLocation;
+          this.weather = loc ? await fetchLiveWeather(loc.lat, loc.lon, loc.name) : await fetchLiveWeather();
         } else if (typeof navigator !== "undefined" && navigator.geolocation) {
           this.weather = await new Promise((resolve) => {
             navigator.geolocation.getCurrentPosition(
@@ -1441,6 +1547,7 @@
       container.style.display = "block";
       const timeOfDay = this.getEffectiveTimeOfDay();
       const autoPhase = this.getAutoTimeOfDay();
+      const activeSavedLoc = this.config.locationMode === "manual" ? this.config.manualLocation : this.config.locationMode === "once" ? this.config.detectedLocation : null;
       container.innerHTML = `
       <div class="rui-settings-panel">
         <div class="rui-settings-head">
@@ -1456,12 +1563,25 @@
         <div class="rui-settings-block">
           <div class="rui-settings-label-row">
             <span class="rui-settings-label">Location Source</span>
-            ${this.config.locationMode === "manual" && this.config.manualLocation ? `<span class="rui-settings-active-loc">${esc(formatLocationLabel(this.config.manualLocation))}</span>` : ""}
+            ${activeSavedLoc ? `<span class="rui-settings-active-loc">${esc(formatLocationLabel(activeSavedLoc))}</span>` : ""}
           </div>
-          <div class="rui-segmented-two">
-            <button type="button" id="ruiLocAutoBtn" class="rui-seg-btn ${this.config.locationMode === "auto" ? "active" : ""}">Auto (Device GPS)</button>
+          <div class="rui-segmented-three">
+            <button type="button" id="ruiLocAutoBtn" class="rui-seg-btn ${this.config.locationMode === "auto" ? "active" : ""}">Auto GPS</button>
+            <button type="button" id="ruiLocOnceBtn" class="rui-seg-btn ${this.config.locationMode === "once" ? "active" : ""}">One-Time GPS</button>
             <button type="button" id="ruiLocManualBtn" class="rui-seg-btn ${this.config.locationMode === "manual" ? "active" : ""}">Manual City</button>
           </div>
+          ${this.config.locationMode === "once" ? `
+            <div class="rui-once-loc-row">
+              <div class="rui-once-loc-info">
+                <strong>${this.config.detectedLocation ? esc(formatLocationLabel(this.config.detectedLocation)) : "No GPS location saved yet."}</strong>
+                <small>${this.config.detectedLocation ? "Reused until you manually reload it" : "Prompts device GPS once and saves your location"}</small>
+              </div>
+              <button type="button" id="ruiReloadOnceLocBtn" class="rui-once-loc-btn" ${this.isDetectingLocation ? "disabled" : ""}>
+                ${this.isDetectingLocation ? "Detecting\u2026" : this.config.detectedLocation ? "\u21BB Reload Location" : "Detect Location"}
+              </button>
+            </div>
+            ${this.locationError ? `<div class="rui-loc-error">${esc(this.locationError)}</div>` : ""}
+          ` : ""}
           ${this.config.locationMode === "manual" ? `
             <div class="rui-city-search-wrap">
               <input type="text" id="ruiCitySearchInput" class="rui-city-input" placeholder="Search any city (e.g. Tokyo, London, Sydney)\u2026" autocomplete="off" />
@@ -1511,8 +1631,18 @@
       document.getElementById("ruiLocAutoBtn")?.addEventListener("click", () => {
         void this.enableAutoLocation();
       });
+      document.getElementById("ruiLocOnceBtn")?.addEventListener("click", () => {
+        void this.enableOneTimeLocation();
+      });
       document.getElementById("ruiLocManualBtn")?.addEventListener("click", () => {
+        this.locationError = null;
         this.updateConfig({ locationMode: "manual" });
+        if (this.config.manualLocation) {
+          void this.refreshWeather();
+        }
+      });
+      document.getElementById("ruiReloadOnceLocBtn")?.addEventListener("click", () => {
+        void this.detectOneTimeLocation();
       });
       container.querySelectorAll(".rui-sky-btn").forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -1699,6 +1829,7 @@
         }
       }
       const timeOfDay = this.getEffectiveTimeOfDay();
+      const locBadgeLabel = this.config.locationMode === "manual" ? "Manual" : this.config.locationMode === "once" ? "Saved GPS" : "GPS";
       host.innerHTML = `
       <button type="button" id="ruiWeatherPillBtn" class="rui-pill rui-weather-pill" title="${esc(this.weather.city)}: ${this.weather.temperature}\xB0 \xB7 ${esc(this.weather.conditionText)}">
         ${getWeatherGlyphSvg(this.weather.conditionCode, this.weather.isDay, 15)}
@@ -1710,11 +1841,16 @@
           <div class="rui-popover-top">
             <div class="rui-popover-loc">
               <strong>${esc(this.weather.city)}</strong>
-              <span class="rui-loc-badge">${this.config.locationMode === "manual" ? "Manual" : "GPS"}</span>
+              <span class="rui-loc-badge">${locBadgeLabel}</span>
             </div>
-            <button type="button" id="ruiPopoverRefreshBtn" class="rui-popover-icon-btn" title="Refresh live weather">
-              ${this.isRefreshingWeather ? "\u21BB\u2026" : "\u21BB"}
-            </button>
+            <div class="rui-popover-actions">
+              ${this.config.locationMode === "once" ? `<button type="button" id="ruiPopoverReloadLocBtn" class="rui-popover-icon-btn" title="Reload device location (One-Time GPS)" ${this.isDetectingLocation ? "disabled" : ""}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
+                    </button>` : ""}
+              <button type="button" id="ruiPopoverRefreshBtn" class="rui-popover-icon-btn" title="Refresh live weather">
+                ${this.isRefreshingWeather ? "\u21BB\u2026" : "\u21BB"}
+              </button>
+            </div>
           </div>
           <div class="rui-popover-hero">
             <div>
@@ -1763,6 +1899,10 @@
         e.stopPropagation();
         this.isPopoverOpen = !this.isPopoverOpen;
         this.renderWeatherPill();
+      });
+      document.getElementById("ruiPopoverReloadLocBtn")?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        void this.detectOneTimeLocation();
       });
       document.getElementById("ruiPopoverRefreshBtn")?.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -8834,12 +8974,46 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
           }
         } else if (type === "APP_DIRECTORY_INGEST_PENDING" && Array.isArray(entries) && entries.length > 0) {
           let addedCount = 0;
+          let updatedCount = 0;
           let lastAddedName = "";
+          let lastUpdatedName = "";
           for (const raw of entries) {
-            const item = migrateEntry(raw);
+            if (!raw || typeof raw !== "object") continue;
+            const op = raw.__pendingOp === "update" ? "update" : "create";
+            const cleanRaw = { ...raw };
+            delete cleanRaw.__pendingOp;
+            if (op === "update") {
+              if (!cleanRaw.id || !cleanRaw.url) continue;
+              const dedupeKey2 = `update:${cleanRaw.id}:${cleanRaw.dateModified || cleanRaw.url}`;
+              if (isDuplicateBookmark(dedupeKey2)) {
+                continue;
+              }
+              const match = state.entries.find((e) => e.id === cleanRaw.id);
+              if (match) {
+                const nextUrl = ensureProtocol(String(cleanRaw.url).trim()) || String(cleanRaw.url).trim();
+                match.url = nextUrl;
+                if (typeof cleanRaw.name === "string" && cleanRaw.name.trim()) {
+                  match.name = cleanRaw.name.trim();
+                }
+                if (typeof cleanRaw.description === "string") {
+                  match.description = cleanRaw.description;
+                }
+                if ("iconUrl" in cleanRaw && cleanRaw.iconUrl) {
+                  match.iconUrl = cleanRaw.iconUrl;
+                  delete match.icon;
+                  match.customIcon = false;
+                }
+                match.dateModified = cleanRaw.dateModified || (/* @__PURE__ */ new Date()).toISOString();
+                delete match.health;
+                updatedCount++;
+                lastUpdatedName = match.name;
+              }
+              continue;
+            }
+            const item = migrateEntry(cleanRaw);
             if (!item) continue;
             const dedupeKey = item.id || item.url;
-            if (dedupeKey && isDuplicateBookmark(dedupeKey)) {
+            if (dedupeKey && isDuplicateBookmark(`create:${dedupeKey}`)) {
               continue;
             }
             const exists = state.entries.some((e) => e.id === item.id || e.url === item.url);
@@ -8849,12 +9023,18 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
               lastAddedName = item.name;
             }
           }
-          if (addedCount > 0) {
+          if (addedCount > 0 || updatedCount > 0) {
             await saveEntries(state.entries);
             if (currentOnDataChanged) {
               currentOnDataChanged();
             }
-            if (addedCount === 1 && lastAddedName) {
+            if (addedCount > 0 && updatedCount > 0) {
+              showToast(`Synced ${addedCount} new & ${updatedCount} updated bookmark${updatedCount !== 1 ? "s" : ""} from extension!`);
+            } else if (updatedCount === 1 && lastUpdatedName) {
+              showToast(`Updated "${lastUpdatedName}" link from extension!`);
+            } else if (updatedCount > 1) {
+              showToast(`Updated ${updatedCount} bookmarks from extension!`);
+            } else if (addedCount === 1 && lastAddedName) {
               showToast(`Added "${lastAddedName}" from extension!`);
             } else {
               showToast(`Imported ${addedCount} bookmarks from extension!`);

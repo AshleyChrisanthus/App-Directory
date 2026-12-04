@@ -4,41 +4,19 @@
 import modalCss from './modal.css';
 import { getEntryFolderIds } from '../utils/collections';
 import {
+  isExtensionContextValid,
+  escapeHtml,
+  getDomain,
+  normalizeUrlForExactComparison,
+  detectFavicon
+} from './pageUtils';
+import {
   CachedFolder,
   CachedBookmark,
   AppDirectoryState,
-  OpenBookmarkMode
+  OpenBookmarkMode,
+  BookmarkUpdatePayload
 } from './types';
-
-function isExtensionContextValid(): boolean {
-  try {
-    return (
-      typeof chrome !== 'undefined' &&
-      typeof chrome.runtime !== 'undefined' &&
-      !!chrome.runtime.id
-    );
-  } catch {
-    return false;
-  }
-}
-
-function escapeHtml(str: string): string {
-  return (str || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#039;');
-}
-
-function getDomain(rawUrl: string): string {
-  try {
-    const u = new URL(rawUrl);
-    return u.hostname.replace(/^www\./, '');
-  } catch {
-    return rawUrl;
-  }
-}
 
 let isPaletteOpening = false;
 let lastPaletteToggleTimestamp = 0;
@@ -97,8 +75,10 @@ export function togglePaletteModal(): void {
   }
 }
 
+type PaletteActionId = OpenBookmarkMode | 'update-link';
+
 interface ActionChoice {
-  id: OpenBookmarkMode;
+  id: PaletteActionId;
   title: string;
   desc: string;
   icon: string;
@@ -130,8 +110,29 @@ const ACTION_CHOICES: ActionChoice[] = [
     icon: '⧉',
     kbd: 'Shift+Enter',
     numberKey: '3'
+  },
+  {
+    id: 'update-link',
+    title: 'Update Link to Current Page',
+    desc: 'Replace saved URL with the active tab URL',
+    icon: '🔄',
+    kbd: '4',
+    numberKey: '4'
   }
 ];
+
+function buildUpdatedDescription(
+  oldDesc: string,
+  oldName: string,
+  oldUrl: string,
+  archiveOld: boolean
+): string {
+  const trimmedOldDesc = (oldDesc || '').trim();
+  if (!archiveOld) return trimmedOldDesc;
+  if (trimmedOldDesc.includes(oldUrl)) return trimmedOldDesc;
+  const noteLine = `Previously: ${(oldName || 'Untitled').trim()} (${oldUrl})`;
+  return trimmedOldDesc ? `${trimmedOldDesc}\n\n${noteLine}` : noteLine;
+}
 
 function renderPaletteModal(
   availableFolders: CachedFolder[],
@@ -164,7 +165,12 @@ function renderPaletteModal(
     return bTime - aTime;
   });
 
-  let currentView: 'search' | 'actions' = 'search';
+  const currentPageUrl = window.location.href;
+  const currentPageNormalizedUrl = normalizeUrlForExactComparison(currentPageUrl);
+  const currentPageTitle = document.title.trim() || window.location.hostname || currentPageUrl;
+  const currentPageIcon = detectFavicon();
+
+  let currentView: 'search' | 'actions' | 'update' = 'search';
   let includeHidden = false;
   let selectedBookmark: CachedBookmark | null = null;
   let filteredBookmarks: CachedBookmark[] = allBookmarks.filter((e) => !e.hiddenFromMain);
@@ -173,6 +179,10 @@ function renderPaletteModal(
   let closeTimer: ReturnType<typeof setTimeout> | null = null;
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
   let keyHandler: ((e: KeyboardEvent) => void) | null = null;
+  let isSameAsCurrentPage = false;
+  let isUpdating = false;
+  let updateNameEdited = false;
+  let updateDescEdited = false;
 
   const backdrop = document.createElement('div');
   backdrop.className = 'ad-modal-backdrop';
@@ -243,10 +253,74 @@ function renderPaletteModal(
 
         <div class="ad-palette-footer" style="padding: 10px 0 0 0; border-top: 1px solid rgba(255,255,255,0.08); background: transparent;">
           <div class="ad-palette-footer-shortcuts">
-            <span><kbd class="ad-palette-kbd">1</kbd>/<kbd class="ad-palette-kbd">2</kbd>/<kbd class="ad-palette-kbd">3</kbd> Quick Choice</span>
+            <span><kbd class="ad-palette-kbd">1</kbd>–<kbd class="ad-palette-kbd">4</kbd> Quick Choice</span>
             <span><kbd class="ad-palette-kbd">↑↓</kbd> Select</span>
-            <span><kbd class="ad-palette-kbd">↵</kbd> Open</span>
+            <span><kbd class="ad-palette-kbd">↵</kbd> Confirm</span>
             <span><kbd class="ad-palette-kbd">Esc</kbd> Back</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Update Link Confirmation View -->
+      <div id="ad-palette-update-container" class="ad-palette-update-view" style="display:none;">
+        <div class="ad-palette-action-header">
+          <button type="button" class="ad-palette-back-btn" id="ad-palette-update-back-btn">
+            ← Back to actions
+          </button>
+          <span id="ad-palette-update-esc-btn" class="ad-palette-esc-badge" title="Close">ESC</span>
+        </div>
+
+        <div class="ad-palette-update-diff" id="ad-palette-update-diff">
+          <div class="ad-palette-update-diff-label">Migrating Saved Entry</div>
+          <div class="ad-palette-update-diff-old" id="ad-palette-update-diff-old"></div>
+        </div>
+
+        <div class="ad-palette-dup-warning" id="ad-palette-update-dup-warning" style="display:none;"></div>
+
+        <div class="ad-palette-update-fields">
+          <div class="ad-form-group">
+            <label class="ad-form-label" for="ad-palette-update-url">New URL</label>
+            <input type="url" id="ad-palette-update-url" class="ad-input" spellcheck="false">
+          </div>
+
+          <div class="ad-form-group">
+            <div class="ad-category-header-row">
+              <label class="ad-form-label" for="ad-palette-update-name" style="margin-bottom:0;">Entry Name</label>
+              <label class="ad-palette-inline-toggle">
+                <input type="checkbox" id="ad-palette-keep-old-name">
+                <span id="ad-palette-keep-old-name-label">Keep old name</span>
+              </label>
+            </div>
+            <input type="text" id="ad-palette-update-name" class="ad-input" spellcheck="false">
+          </div>
+
+          <div class="ad-palette-update-toggles">
+            <label class="ad-checkbox-row">
+              <input type="checkbox" id="ad-palette-archive-old-check" checked>
+              <span>Append previous title &amp; URL to description</span>
+            </label>
+            <label class="ad-checkbox-row">
+              <input type="checkbox" id="ad-palette-refresh-icon-check" checked>
+              <span>Refresh icon from current page</span>
+            </label>
+          </div>
+
+          <div class="ad-form-group">
+            <label class="ad-form-label" for="ad-palette-update-desc">Updated Description</label>
+            <textarea id="ad-palette-update-desc" class="ad-textarea ad-palette-update-textarea" placeholder="Optional notes..."></textarea>
+          </div>
+        </div>
+
+        <div class="ad-save-error" id="ad-palette-update-error" role="alert" style="display:none; margin:0;"></div>
+
+        <div class="ad-palette-update-footer">
+          <div class="ad-palette-footer-shortcuts">
+            <span><kbd class="ad-palette-kbd">Ctrl+↵</kbd> Update</span>
+            <span><kbd class="ad-palette-kbd">Esc</kbd> Back</span>
+          </div>
+          <div class="ad-btn-group">
+            <button type="button" class="ad-btn ad-btn-secondary" id="ad-palette-update-cancel-btn">Cancel</button>
+            <button type="button" class="ad-btn ad-btn-primary" id="ad-palette-update-submit">✓ Update Entry</button>
           </div>
         </div>
       </div>
@@ -273,6 +347,7 @@ function renderPaletteModal(
 
   const searchContainer = shadow.getElementById('ad-palette-search-container');
   const actionContainer = shadow.getElementById('ad-palette-action-container');
+  const updateContainer = shadow.getElementById('ad-palette-update-container');
   const searchInput = shadow.getElementById('ad-palette-input') as HTMLInputElement | null;
   const resultsContainer = shadow.getElementById('ad-palette-results');
   const counterEl = shadow.getElementById('ad-palette-counter');
@@ -280,6 +355,18 @@ function renderPaletteModal(
   const choicesListEl = shadow.getElementById('ad-palette-choices-list');
   const toastEl = shadow.getElementById('ad-palette-toast');
   const toastMsg = shadow.getElementById('ad-palette-toast-msg');
+
+  const updateDiffOldEl = shadow.getElementById('ad-palette-update-diff-old');
+  const updateDupWarningEl = shadow.getElementById('ad-palette-update-dup-warning');
+  const updateUrlInput = shadow.getElementById('ad-palette-update-url') as HTMLInputElement | null;
+  const updateNameInput = shadow.getElementById('ad-palette-update-name') as HTMLInputElement | null;
+  const keepOldNameCheck = shadow.getElementById('ad-palette-keep-old-name') as HTMLInputElement | null;
+  const keepOldNameLabel = shadow.getElementById('ad-palette-keep-old-name-label');
+  const archiveOldCheck = shadow.getElementById('ad-palette-archive-old-check') as HTMLInputElement | null;
+  const refreshIconCheck = shadow.getElementById('ad-palette-refresh-icon-check') as HTMLInputElement | null;
+  const updateDescInput = shadow.getElementById('ad-palette-update-desc') as HTMLTextAreaElement | null;
+  const updateErrorEl = shadow.getElementById('ad-palette-update-error');
+  const updateSubmitBtn = shadow.getElementById('ad-palette-update-submit') as HTMLButtonElement | null;
 
   // Close logic
   const closePalette = (): void => {
@@ -300,10 +387,14 @@ function renderPaletteModal(
 
   const escBtn = shadow.getElementById('ad-palette-esc-btn');
   const actionEscBtn = shadow.getElementById('ad-palette-action-esc-btn');
+  const updateEscBtn = shadow.getElementById('ad-palette-update-esc-btn');
   const backBtn = shadow.getElementById('ad-palette-back-btn');
+  const updateBackBtn = shadow.getElementById('ad-palette-update-back-btn');
+  const updateCancelBtn = shadow.getElementById('ad-palette-update-cancel-btn');
 
   if (escBtn) escBtn.addEventListener('click', closePalette);
   if (actionEscBtn) actionEscBtn.addEventListener('click', closePalette);
+  if (updateEscBtn) updateEscBtn.addEventListener('click', closePalette);
 
   backdrop.addEventListener('click', (e) => {
     if (e.target === backdrop) closePalette();
@@ -325,9 +416,25 @@ function renderPaletteModal(
     selectedBookmark = bookmark;
     currentView = 'actions';
     actionSelectedIndex = 0;
+    isSameAsCurrentPage = normalizeUrlForExactComparison(bookmark.url) === currentPageNormalizedUrl;
 
     if (searchContainer) searchContainer.style.display = 'none';
+    if (updateContainer) updateContainer.style.display = 'none';
     if (actionContainer) actionContainer.style.display = 'flex';
+
+    if (choicesListEl) {
+      const updateCard = choicesListEl.querySelector<HTMLElement>('[data-choice="update-link"]');
+      if (updateCard) {
+        updateCard.classList.toggle('is-disabled', isSameAsCurrentPage);
+        updateCard.setAttribute('aria-disabled', String(isSameAsCurrentPage));
+        const descEl = updateCard.querySelector('.ad-palette-choice-desc');
+        if (descEl) {
+          descEl.textContent = isSameAsCurrentPage
+            ? 'Already points to this page'
+            : `Replace ${getDomain(bookmark.url)} → ${getDomain(currentPageUrl)}`;
+        }
+      }
+    }
 
     if (targetInfoEl) {
       const entryFolders = getEntryFolderIds(bookmark)
@@ -369,13 +476,228 @@ function renderPaletteModal(
     currentView = 'search';
     selectedBookmark = null;
     if (actionContainer) actionContainer.style.display = 'none';
+    if (updateContainer) updateContainer.style.display = 'none';
     if (searchContainer) searchContainer.style.display = 'flex';
     if (searchInput) {
       searchInput.focus();
     }
   };
 
+  const backToActionView = (): void => {
+    if (!selectedBookmark) {
+      backToSearchView();
+      return;
+    }
+    selectBookmarkForAction(selectedBookmark);
+  };
+
+  const showUpdateError = (msg: string): void => {
+    if (updateErrorEl) {
+      updateErrorEl.textContent = msg;
+      updateErrorEl.style.display = 'block';
+    }
+  };
+
+  const clearUpdateError = (): void => {
+    if (updateErrorEl) {
+      updateErrorEl.textContent = '';
+      updateErrorEl.style.display = 'none';
+    }
+  };
+
+  const openUpdateLinkView = (bookmark: CachedBookmark): void => {
+    if (!bookmark || isSameAsCurrentPage) return;
+    currentView = 'update';
+    isUpdating = false;
+    updateNameEdited = false;
+    updateDescEdited = false;
+    clearUpdateError();
+
+    if (searchContainer) searchContainer.style.display = 'none';
+    if (actionContainer) actionContainer.style.display = 'none';
+    if (updateContainer) updateContainer.style.display = 'flex';
+
+    if (updateDiffOldEl) {
+      updateDiffOldEl.textContent = `${bookmark.name || 'Untitled'} — ${bookmark.url}`;
+    }
+
+    const duplicateOther = allBookmarks.find(
+      (e) => e.id !== bookmark.id && normalizeUrlForExactComparison(e.url) === currentPageNormalizedUrl
+    );
+    if (updateDupWarningEl) {
+      if (duplicateOther) {
+        updateDupWarningEl.textContent = `⚠️ Another entry ("${duplicateOther.name || 'Untitled'}") already uses this URL. Updating will create a duplicate URL.`;
+        updateDupWarningEl.style.display = 'block';
+      } else {
+        updateDupWarningEl.textContent = '';
+        updateDupWarningEl.style.display = 'none';
+      }
+    }
+
+    if (updateUrlInput) updateUrlInput.value = currentPageUrl;
+    if (updateNameInput) updateNameInput.value = currentPageTitle;
+    if (keepOldNameCheck) keepOldNameCheck.checked = false;
+    if (keepOldNameLabel) {
+      const oldLabel = bookmark.name || 'Untitled';
+      keepOldNameLabel.textContent = `Keep old name ("${oldLabel.length > 26 ? oldLabel.slice(0, 26) + '…' : oldLabel}")`;
+    }
+    if (archiveOldCheck) archiveOldCheck.checked = true;
+    if (refreshIconCheck) refreshIconCheck.checked = true;
+    if (updateDescInput) {
+      updateDescInput.value = buildUpdatedDescription(
+        bookmark.description || '',
+        bookmark.name || 'Untitled',
+        bookmark.url,
+        true
+      );
+    }
+    if (updateSubmitBtn) {
+      updateSubmitBtn.disabled = false;
+      updateSubmitBtn.textContent = '✓ Update Entry';
+    }
+
+    requestAnimationFrame(() => {
+      if (updateNameInput) {
+        updateNameInput.focus();
+        updateNameInput.select();
+      }
+    });
+  };
+
   if (backBtn) backBtn.addEventListener('click', backToSearchView);
+  if (updateBackBtn) updateBackBtn.addEventListener('click', backToActionView);
+  if (updateCancelBtn) updateCancelBtn.addEventListener('click', backToActionView);
+
+  if (keepOldNameCheck) {
+    keepOldNameCheck.addEventListener('change', () => {
+      if (!selectedBookmark || !updateNameInput) return;
+      if (keepOldNameCheck.checked) {
+        updateNameInput.value = selectedBookmark.name || currentPageTitle;
+      } else if (!updateNameEdited) {
+        updateNameInput.value = currentPageTitle;
+      }
+    });
+  }
+
+  if (updateNameInput) {
+    updateNameInput.addEventListener('input', () => {
+      updateNameEdited = true;
+      if (keepOldNameCheck && selectedBookmark) {
+        keepOldNameCheck.checked = updateNameInput.value.trim() === (selectedBookmark.name || '').trim();
+      }
+    });
+  }
+
+  if (archiveOldCheck) {
+    archiveOldCheck.addEventListener('change', () => {
+      if (!selectedBookmark || !updateDescInput || updateDescEdited) return;
+      updateDescInput.value = buildUpdatedDescription(
+        selectedBookmark.description || '',
+        selectedBookmark.name || 'Untitled',
+        selectedBookmark.url,
+        archiveOldCheck.checked
+      );
+    });
+  }
+
+  if (updateDescInput) {
+    updateDescInput.addEventListener('input', () => {
+      updateDescEdited = true;
+    });
+  }
+
+  const submitLinkUpdate = (): void => {
+    if (isUpdating || !selectedBookmark) return;
+    clearUpdateError();
+
+    if (!isExtensionContextValid()) {
+      showUpdateError('The extension was reloaded. Please refresh this page to update bookmarks.');
+      return;
+    }
+
+    const nextUrl = updateUrlInput?.value.trim() || '';
+    if (!nextUrl) {
+      showUpdateError('Please enter a valid URL.');
+      return;
+    }
+
+    const nextName = updateNameInput?.value.trim() || selectedBookmark.name || currentPageTitle;
+    const nextDesc = updateDescInput?.value.trim() ?? (selectedBookmark.description || '');
+    const shouldRefreshIcon = refreshIconCheck ? refreshIconCheck.checked : true;
+
+    const updatePayload: BookmarkUpdatePayload = {
+      id: selectedBookmark.id,
+      url: nextUrl,
+      name: nextName,
+      description: nextDesc,
+      dateModified: new Date().toISOString(),
+      ...(shouldRefreshIcon ? { iconUrl: currentPageIcon } : {})
+    };
+
+    isUpdating = true;
+    if (updateSubmitBtn) {
+      updateSubmitBtn.disabled = true;
+      updateSubmitBtn.textContent = 'Updating...';
+    }
+
+    try {
+      chrome.runtime.sendMessage({ type: 'UPDATE_BOOKMARK', update: updatePayload }, (res) => {
+        try {
+          if (!isExtensionContextValid()) return;
+          if (chrome.runtime.lastError || !res || res.success === false) {
+            isUpdating = false;
+            if (updateSubmitBtn) {
+              updateSubmitBtn.disabled = false;
+              updateSubmitBtn.textContent = '✓ Update Entry';
+            }
+            const errMsg = chrome.runtime.lastError?.message || res?.error || 'Failed to update bookmark';
+            showUpdateError(`⚠️ ${errMsg}`);
+            return;
+          }
+
+          // Update local in-memory entry immediately
+          if (selectedBookmark) {
+            selectedBookmark.url = nextUrl;
+            selectedBookmark.name = nextName;
+            selectedBookmark.description = nextDesc;
+            if (shouldRefreshIcon) {
+              selectedBookmark.iconUrl = currentPageIcon;
+              selectedBookmark.icon = null;
+            }
+          }
+
+          if (toastEl && toastMsg) {
+            toastMsg.textContent = `Updated "${nextName}" ✓`;
+            toastEl.classList.add('ad-show');
+          }
+          closeTimer = setTimeout(() => {
+            closePalette();
+          }, 850);
+        } catch (_) {}
+      });
+    } catch (err: any) {
+      isUpdating = false;
+      if (updateSubmitBtn) {
+        updateSubmitBtn.disabled = false;
+        updateSubmitBtn.textContent = '✓ Update Entry';
+      }
+      showUpdateError(`⚠️ ${err?.message || 'Failed to send update request'}`);
+    }
+  };
+
+  if (updateSubmitBtn) {
+    updateSubmitBtn.addEventListener('click', submitLinkUpdate);
+  }
+
+  const runActionChoice = (bookmark: CachedBookmark, choiceId: PaletteActionId): void => {
+    if (choiceId === 'update-link') {
+      if (!isSameAsCurrentPage) {
+        openUpdateLinkView(bookmark);
+      }
+      return;
+    }
+    executeAction(bookmark, choiceId);
+  };
 
   // Execute Open Action
   const executeAction = (bookmark: CachedBookmark, mode: OpenBookmarkMode): void => {
@@ -434,7 +756,7 @@ function renderPaletteModal(
         if (!selectedBookmark) return;
         const choice = ACTION_CHOICES[idx];
         if (choice) {
-          executeAction(selectedBookmark, choice.id);
+          runActionChoice(selectedBookmark, choice.id);
         }
       });
     });
@@ -615,6 +937,39 @@ function renderPaletteModal(
 
   // Keyboard navigation
   keyHandler = (e: KeyboardEvent): void => {
+    // If Update Link confirmation view is active
+    if (currentView === 'update') {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        backToActionView();
+        return;
+      }
+
+      const isCtrlEnter =
+        (e.ctrlKey || e.metaKey) &&
+        (e.key === 'Enter' || e.code === 'Enter' || e.code === 'NumpadEnter');
+
+      if (isCtrlEnter) {
+        e.preventDefault();
+        e.stopPropagation();
+        submitLinkUpdate();
+        return;
+      }
+
+      if (e.key === 'Enter') {
+        const activeEl = shadow.activeElement as HTMLElement | null;
+        if (activeEl && (activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'BUTTON')) {
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        submitLinkUpdate();
+        return;
+      }
+      return;
+    }
+
     // If Action Chooser view is active
     if (currentView === 'actions') {
       if (e.key === 'Escape' || e.key === 'Backspace') {
@@ -627,19 +982,25 @@ function renderPaletteModal(
       if (e.key === '1') {
         e.preventDefault();
         e.stopPropagation();
-        if (selectedBookmark) executeAction(selectedBookmark, 'current');
+        if (selectedBookmark) runActionChoice(selectedBookmark, 'current');
         return;
       }
       if (e.key === '2') {
         e.preventDefault();
         e.stopPropagation();
-        if (selectedBookmark) executeAction(selectedBookmark, 'new-tab');
+        if (selectedBookmark) runActionChoice(selectedBookmark, 'new-tab');
         return;
       }
       if (e.key === '3') {
         e.preventDefault();
         e.stopPropagation();
-        if (selectedBookmark) executeAction(selectedBookmark, 'background-tab');
+        if (selectedBookmark) runActionChoice(selectedBookmark, 'background-tab');
+        return;
+      }
+      if (e.key === '4') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (selectedBookmark) runActionChoice(selectedBookmark, 'update-link');
         return;
       }
 
@@ -666,7 +1027,7 @@ function renderPaletteModal(
         if (selectedBookmark) {
           const choice = ACTION_CHOICES[actionSelectedIndex];
           if (choice) {
-            executeAction(selectedBookmark, choice.id);
+            runActionChoice(selectedBookmark, choice.id);
           }
         }
         return;

@@ -7477,7 +7477,16 @@ html[data-mode="responsive-ui"][data-theme="dark"] .modal {
   text-transform: none;
 }
 
+.rui-popover-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .rui-popover-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: none;
   background: transparent;
   color: var(--text-secondary);
@@ -7485,6 +7494,11 @@ html[data-mode="responsive-ui"][data-theme="dark"] .modal {
   padding: 4px 8px;
   border-radius: 9999px;
   font-size: 0.85rem;
+}
+
+.rui-popover-icon-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .rui-popover-icon-btn:hover {
@@ -7752,6 +7766,78 @@ html[data-mode="responsive-ui"][data-theme="dark"] .modal {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
+}
+
+.rui-segmented-three {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.rui-once-loc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border-light);
+  background: var(--bg-primary);
+}
+
+.rui-once-loc-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rui-once-loc-info strong {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rui-once-loc-info small {
+  font-size: 0.68rem;
+  color: var(--text-secondary);
+}
+
+.rui-once-loc-btn {
+  flex-shrink: 0;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-light);
+  background: var(--bg-hover);
+  color: var(--accent);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.rui-once-loc-btn:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.rui-once-loc-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.rui-loc-error {
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  background: rgba(239, 68, 68, 0.1);
+  color: #ef4444;
+  font-size: 0.72rem;
+  line-height: 1.35;
 }
 
 .rui-seg-btn,

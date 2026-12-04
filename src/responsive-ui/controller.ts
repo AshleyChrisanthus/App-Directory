@@ -9,6 +9,7 @@ import {
   getTimeOfDayLabel,
   loadCachedWeather,
   loadResponsiveUiConfig,
+  reverseGeocodeLocation,
   saveResponsiveUiConfig,
   searchLocations,
 } from './atmosphereService';
@@ -58,6 +59,8 @@ class ResponsiveUiController {
   private config: ResponsiveUiConfig = loadResponsiveUiConfig();
   private weather: WeatherCondition = loadCachedWeather() || DEFAULT_WEATHER;
   private isRefreshingWeather = false;
+  private isDetectingLocation = false;
+  private locationError: string | null = null;
   private isPopoverOpen = false;
   private clockTimer: ReturnType<typeof setInterval> | null = null;
   private weatherTimer: ReturnType<typeof setInterval> | null = null;
@@ -120,6 +123,8 @@ class ResponsiveUiController {
 
     if (!active) {
       this.stopTimers();
+      this.isDetectingLocation = false;
+      this.locationError = null;
       this.isPopoverOpen = false;
       this.lastPolarity = null;
       this.unmountDom();
@@ -143,6 +148,7 @@ class ResponsiveUiController {
   }
 
   async selectManualLocation(loc: SavedLocation): Promise<void> {
+    this.locationError = null;
     this.config = {
       ...this.config,
       locationMode: 'manual',
@@ -156,6 +162,7 @@ class ResponsiveUiController {
   }
 
   async enableAutoLocation(): Promise<void> {
+    this.locationError = null;
     this.config = {
       ...this.config,
       locationMode: 'auto',
@@ -167,6 +174,84 @@ class ResponsiveUiController {
     }
   }
 
+  async enableOneTimeLocation(): Promise<void> {
+    this.locationError = null;
+    if (this.config.detectedLocation) {
+      this.config = {
+        ...this.config,
+        locationMode: 'once',
+      };
+      saveResponsiveUiConfig(this.config);
+      await this.refreshWeather();
+      if (this.settingsContainerId) {
+        this.renderSettingsPanel(this.settingsContainerId);
+      }
+      return;
+    }
+
+    await this.detectOneTimeLocation();
+  }
+
+  async detectOneTimeLocation(): Promise<void> {
+    if (this.isDetectingLocation) return;
+    this.locationError = null;
+    this.config = {
+      ...this.config,
+      locationMode: 'once',
+    };
+    saveResponsiveUiConfig(this.config);
+
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      this.locationError = 'Geolocation is not supported in this browser.';
+      if (this.isActive) this.renderWeatherPill();
+      if (this.settingsContainerId) this.renderSettingsPanel(this.settingsContainerId);
+      return;
+    }
+
+    this.isDetectingLocation = true;
+    if (this.isActive) this.renderWeatherPill();
+    if (this.settingsContainerId) this.renderSettingsPanel(this.settingsContainerId);
+
+    try {
+      const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 10000 });
+      });
+      const loc = await reverseGeocodeLocation(
+        pos.coords.latitude,
+        pos.coords.longitude,
+        'Local'
+      );
+      this.config = {
+        ...this.config,
+        locationMode: 'once',
+        detectedLocation: loc,
+      };
+      saveResponsiveUiConfig(this.config);
+      this.locationError = null;
+      await this.refreshWeather();
+    } catch (err) {
+      const geoErr = err as { code?: number } | null;
+      switch (geoErr?.code) {
+        case 1:
+          this.locationError = 'Location permission denied. Allow access and try again.';
+          break;
+        case 2:
+          this.locationError = 'Location unavailable. Please check device location settings.';
+          break;
+        case 3:
+          this.locationError = 'Location request timed out. Please try again.';
+          break;
+        default:
+          this.locationError = 'Unable to detect your location.';
+          break;
+      }
+    } finally {
+      this.isDetectingLocation = false;
+      if (this.isActive) this.renderWeatherPill();
+      if (this.settingsContainerId) this.renderSettingsPanel(this.settingsContainerId);
+    }
+  }
+
   async refreshWeather(): Promise<void> {
     if (!this.isActive) return;
     this.isRefreshingWeather = true;
@@ -174,9 +259,16 @@ class ResponsiveUiController {
     if (this.settingsContainerId) this.renderSettingsPanel(this.settingsContainerId);
 
     try {
-      if (this.config.locationMode === 'manual' && this.config.manualLocation) {
+      if (this.config.locationMode === 'manual') {
         const loc = this.config.manualLocation;
-        this.weather = await fetchLiveWeather(loc.lat, loc.lon, loc.name);
+        this.weather = loc
+          ? await fetchLiveWeather(loc.lat, loc.lon, loc.name)
+          : await fetchLiveWeather();
+      } else if (this.config.locationMode === 'once') {
+        const loc = this.config.detectedLocation;
+        this.weather = loc
+          ? await fetchLiveWeather(loc.lat, loc.lon, loc.name)
+          : await fetchLiveWeather();
       } else if (typeof navigator !== 'undefined' && navigator.geolocation) {
         this.weather = await new Promise<WeatherCondition>((resolve) => {
           navigator.geolocation.getCurrentPosition(
@@ -213,6 +305,12 @@ class ResponsiveUiController {
     container.style.display = 'block';
     const timeOfDay = this.getEffectiveTimeOfDay();
     const autoPhase = this.getAutoTimeOfDay();
+    const activeSavedLoc =
+      this.config.locationMode === 'manual'
+        ? this.config.manualLocation
+        : this.config.locationMode === 'once'
+          ? this.config.detectedLocation
+          : null;
 
     container.innerHTML = `
       <div class="rui-settings-panel">
@@ -230,15 +328,32 @@ class ResponsiveUiController {
           <div class="rui-settings-label-row">
             <span class="rui-settings-label">Location Source</span>
             ${
-              this.config.locationMode === 'manual' && this.config.manualLocation
-                ? `<span class="rui-settings-active-loc">${esc(formatLocationLabel(this.config.manualLocation))}</span>`
+              activeSavedLoc
+                ? `<span class="rui-settings-active-loc">${esc(formatLocationLabel(activeSavedLoc))}</span>`
                 : ''
             }
           </div>
-          <div class="rui-segmented-two">
-            <button type="button" id="ruiLocAutoBtn" class="rui-seg-btn ${this.config.locationMode === 'auto' ? 'active' : ''}">Auto (Device GPS)</button>
+          <div class="rui-segmented-three">
+            <button type="button" id="ruiLocAutoBtn" class="rui-seg-btn ${this.config.locationMode === 'auto' ? 'active' : ''}">Auto GPS</button>
+            <button type="button" id="ruiLocOnceBtn" class="rui-seg-btn ${this.config.locationMode === 'once' ? 'active' : ''}">One-Time GPS</button>
             <button type="button" id="ruiLocManualBtn" class="rui-seg-btn ${this.config.locationMode === 'manual' ? 'active' : ''}">Manual City</button>
           </div>
+          ${
+            this.config.locationMode === 'once'
+              ? `
+            <div class="rui-once-loc-row">
+              <div class="rui-once-loc-info">
+                <strong>${this.config.detectedLocation ? esc(formatLocationLabel(this.config.detectedLocation)) : 'No GPS location saved yet.'}</strong>
+                <small>${this.config.detectedLocation ? 'Reused until you manually reload it' : 'Prompts device GPS once and saves your location'}</small>
+              </div>
+              <button type="button" id="ruiReloadOnceLocBtn" class="rui-once-loc-btn" ${this.isDetectingLocation ? 'disabled' : ''}>
+                ${this.isDetectingLocation ? 'Detecting…' : this.config.detectedLocation ? '↻ Reload Location' : 'Detect Location'}
+              </button>
+            </div>
+            ${this.locationError ? `<div class="rui-loc-error">${esc(this.locationError)}</div>` : ''}
+          `
+              : ''
+          }
           ${
             this.config.locationMode === 'manual'
               ? `
@@ -293,8 +408,18 @@ class ResponsiveUiController {
     document.getElementById('ruiLocAutoBtn')?.addEventListener('click', () => {
       void this.enableAutoLocation();
     });
+    document.getElementById('ruiLocOnceBtn')?.addEventListener('click', () => {
+      void this.enableOneTimeLocation();
+    });
     document.getElementById('ruiLocManualBtn')?.addEventListener('click', () => {
+      this.locationError = null;
       this.updateConfig({ locationMode: 'manual' });
+      if (this.config.manualLocation) {
+        void this.refreshWeather();
+      }
+    });
+    document.getElementById('ruiReloadOnceLocBtn')?.addEventListener('click', () => {
+      void this.detectOneTimeLocation();
     });
 
     container.querySelectorAll<HTMLButtonElement>('.rui-sky-btn').forEach((btn) => {
@@ -527,6 +652,12 @@ class ResponsiveUiController {
     }
 
     const timeOfDay = this.getEffectiveTimeOfDay();
+    const locBadgeLabel =
+      this.config.locationMode === 'manual'
+        ? 'Manual'
+        : this.config.locationMode === 'once'
+          ? 'Saved GPS'
+          : 'GPS';
     host.innerHTML = `
       <button type="button" id="ruiWeatherPillBtn" class="rui-pill rui-weather-pill" title="${esc(this.weather.city)}: ${this.weather.temperature}° · ${esc(this.weather.conditionText)}">
         ${getWeatherGlyphSvg(this.weather.conditionCode, this.weather.isDay, 15)}
@@ -540,11 +671,20 @@ class ResponsiveUiController {
           <div class="rui-popover-top">
             <div class="rui-popover-loc">
               <strong>${esc(this.weather.city)}</strong>
-              <span class="rui-loc-badge">${this.config.locationMode === 'manual' ? 'Manual' : 'GPS'}</span>
+              <span class="rui-loc-badge">${locBadgeLabel}</span>
             </div>
-            <button type="button" id="ruiPopoverRefreshBtn" class="rui-popover-icon-btn" title="Refresh live weather">
-              ${this.isRefreshingWeather ? '↻…' : '↻'}
-            </button>
+            <div class="rui-popover-actions">
+              ${
+                this.config.locationMode === 'once'
+                  ? `<button type="button" id="ruiPopoverReloadLocBtn" class="rui-popover-icon-btn" title="Reload device location (One-Time GPS)" ${this.isDetectingLocation ? 'disabled' : ''}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
+                    </button>`
+                  : ''
+              }
+              <button type="button" id="ruiPopoverRefreshBtn" class="rui-popover-icon-btn" title="Refresh live weather">
+                ${this.isRefreshingWeather ? '↻…' : '↻'}
+              </button>
+            </div>
           </div>
           <div class="rui-popover-hero">
             <div>
@@ -598,6 +738,10 @@ class ResponsiveUiController {
       e.stopPropagation();
       this.isPopoverOpen = !this.isPopoverOpen;
       this.renderWeatherPill();
+    });
+    document.getElementById('ruiPopoverReloadLocBtn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      void this.detectOneTimeLocation();
     });
     document.getElementById('ruiPopoverRefreshBtn')?.addEventListener('click', (e) => {
       e.stopPropagation();

@@ -84,6 +84,17 @@ export interface CachedBookmark {
 
 export type OpenBookmarkMode = 'current' | 'new-tab' | 'background-tab';
 
+export type PendingQueueOperation = 'create' | 'update';
+
+export interface BookmarkUpdatePayload {
+  id: string;
+  url: string;
+  name?: string;
+  iconUrl?: string | null;
+  description?: string;
+  dateModified: string;
+}
+
 export interface AppDirectoryState {
   folders: CachedFolder[];
   categories: string[];

@@ -8,7 +8,9 @@ import {
   ExtensionSettings,
   ClassificationProgressEvent,
   ClassificationResult,
-  ModelAuditEntry
+  ModelAuditEntry,
+  BookmarkUpdatePayload,
+  PendingQueueOperation
 } from './types';
 
 const STORAGE_KEYS = {
@@ -53,6 +55,51 @@ function createSafeSendResponse(sendResponse: (response?: any) => void): (respon
       sendResponse(response);
     } catch (_) {}
   };
+}
+
+const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+
+async function enqueuePendingItem(
+  op: PendingQueueOperation,
+  entry: any,
+  coalesceExistingUpdate = false
+): Promise<number> {
+  const currentData = await chrome.storage.local.get([STORAGE_KEYS.PENDING_BOOKMARKS]);
+  const rawQueue: any[] = Array.isArray(currentData[STORAGE_KEYS.PENDING_BOOKMARKS])
+    ? (currentData[STORAGE_KEYS.PENDING_BOOKMARKS] as any[])
+    : [];
+  const now = Date.now();
+  const queue = rawQueue.filter((item) => {
+    if (!item) return false;
+    if (typeof item.timestamp === 'number' && now - item.timestamp > SEVEN_DAYS_MS) {
+      return false;
+    }
+    if (coalesceExistingUpdate && item.op === 'update' && item.entry?.id === entry?.id) {
+      return false;
+    }
+    return true;
+  });
+
+  queue.push({
+    op,
+    entry,
+    timestamp: now,
+    ingestedByOrigins: []
+  });
+  if (queue.length > 100) {
+    queue.splice(0, queue.length - 100);
+  }
+  await chrome.storage.local.set({ [STORAGE_KEYS.PENDING_BOOKMARKS]: queue });
+  return queue.length;
+}
+
+async function countOpenAppDirectoryTabs(): Promise<number> {
+  try {
+    const tabs = await chrome.tabs.query({});
+    return tabs.filter((t) => isAppDirectoryTab(t.url, t.title) && !t.discarded).length;
+  } catch {
+    return 0;
+  }
 }
 
 
@@ -362,7 +409,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
             // If no origin specified or this origin has not ingested yet, include it
             if (!origin || !ingestedByOrigins.includes(origin)) {
-              pendingEntries.push(entryData);
+              pendingEntries.push({
+                ...entryData,
+                __pendingOp: item.op === 'update' ? 'update' : 'create'
+              });
             }
           }
 
@@ -406,6 +456,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             // Retain if fewer than 2 distinct origins ingested it (e.g. local vs hosted)
             if (ingestedByOrigins.length < 2) {
               updatedQueue.push({
+                ...(isStructured && item.op ? { op: item.op } : {}),
                 entry: entryData,
                 timestamp,
                 ingestedByOrigins
@@ -447,29 +498,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
           // Persist immediately to PENDING_BOOKMARKS so awake App Directory tabs auto-ingest
           // via chrome.storage.onChanged without blocking on slow or discarded tabs.
-          const currentData = await chrome.storage.local.get([STORAGE_KEYS.PENDING_BOOKMARKS]);
-          const rawQueue: any[] = Array.isArray(currentData[STORAGE_KEYS.PENDING_BOOKMARKS])
-            ? (currentData[STORAGE_KEYS.PENDING_BOOKMARKS] as any[])
-            : [];
-          const now = Date.now();
-          const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
-          const queue = rawQueue.filter((item) => {
-            if (!item) return false;
-            if (typeof item.timestamp === 'number' && now - item.timestamp > SEVEN_DAYS_MS) {
-              return false;
-            }
-            return true;
-          });
-
-          queue.push({
-            entry,
-            timestamp: now,
-            ingestedByOrigins: []
-          });
-          if (queue.length > 100) {
-            queue.splice(0, queue.length - 100);
-          }
-          await chrome.storage.local.set({ [STORAGE_KEYS.PENDING_BOOKMARKS]: queue });
+          const pendingCount = await enqueuePendingItem('create', entry);
 
           // Synchronize newly added categories to CACHED_CATEGORIES (best-effort)
           if (Array.isArray(entry.categories) && entry.categories.length > 0) {
@@ -529,26 +558,19 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           }
 
           // Non-blocking open-tab check for UI status subtitle (no 2s per-tab message timeout)
-          let openAppDirTabCount = 0;
-          try {
-            const tabs = await chrome.tabs.query({});
-            openAppDirTabCount = tabs.filter(
-              (t) => isAppDirectoryTab(t.url, t.title) && !t.discarded
-            ).length;
-          } catch (_) {}
-
+          const openAppDirTabCount = await countOpenAppDirectoryTabs();
           if (openAppDirTabCount > 0) {
             safeSendResponse({
               success: true,
               direct: true,
               tabCount: openAppDirTabCount,
-              pendingCount: queue.length
+              pendingCount
             });
           } else {
             safeSendResponse({
               success: true,
               queued: true,
-              pendingCount: queue.length
+              pendingCount
             });
           }
         } catch (err: any) {
@@ -556,6 +578,72 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           safeSendResponse({
             success: false,
             error: err?.message || 'Failed to save bookmark'
+          });
+        }
+      })();
+      return true; // Async response
+    }
+
+    case 'UPDATE_BOOKMARK': {
+      (async () => {
+        try {
+          const update = message.update as BookmarkUpdatePayload | undefined;
+          if (!update || !update.id || !update.url) {
+            safeSendResponse({ success: false, error: 'Invalid bookmark update payload' });
+            return;
+          }
+
+          const pendingCount = await enqueuePendingItem('update', update, true);
+
+          // Update CACHED_ENTRIES in place so Alt+K and Alt+A reflect the new link right away
+          try {
+            const entRes = await chrome.storage.local.get([STORAGE_KEYS.CACHED_ENTRIES]);
+            const rawEntries = entRes[STORAGE_KEYS.CACHED_ENTRIES];
+            const entriesList: any[] = Array.isArray(rawEntries) ? [...rawEntries] : [];
+            const existingIdx = entriesList.findIndex((e) => e && e.id === update.id);
+            if (existingIdx !== -1) {
+              const prev = entriesList[existingIdx];
+              const nextCached: any = {
+                ...prev,
+                url: update.url
+              };
+              if (typeof update.name === 'string' && update.name.trim()) {
+                nextCached.name = update.name.trim();
+              }
+              if (typeof update.description === 'string') {
+                nextCached.description = update.description;
+              }
+              if (update.iconUrl !== undefined) {
+                nextCached.iconUrl = sanitizeCachedIconUrl(update.iconUrl, update.url);
+                nextCached.icon = null;
+              }
+              entriesList[existingIdx] = nextCached;
+              await chrome.storage.local.set({ [STORAGE_KEYS.CACHED_ENTRIES]: entriesList });
+            }
+          } catch (cacheErr) {
+            console.warn('[AppDirectory] Failed to update cached entry in place:', cacheErr);
+          }
+
+          const openAppDirTabCount = await countOpenAppDirectoryTabs();
+          if (openAppDirTabCount > 0) {
+            safeSendResponse({
+              success: true,
+              direct: true,
+              tabCount: openAppDirTabCount,
+              pendingCount
+            });
+          } else {
+            safeSendResponse({
+              success: true,
+              queued: true,
+              pendingCount
+            });
+          }
+        } catch (err: any) {
+          console.error('[AppDirectory] UPDATE_BOOKMARK failed:', err);
+          safeSendResponse({
+            success: false,
+            error: err?.message || 'Failed to update bookmark'
           });
         }
       })();

@@ -376,6 +376,41 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
       }
     };
   }
+  var SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1e3;
+  async function enqueuePendingItem(op, entry, coalesceExistingUpdate = false) {
+    const currentData = await chrome.storage.local.get([STORAGE_KEYS.PENDING_BOOKMARKS]);
+    const rawQueue = Array.isArray(currentData[STORAGE_KEYS.PENDING_BOOKMARKS]) ? currentData[STORAGE_KEYS.PENDING_BOOKMARKS] : [];
+    const now = Date.now();
+    const queue = rawQueue.filter((item) => {
+      if (!item) return false;
+      if (typeof item.timestamp === "number" && now - item.timestamp > SEVEN_DAYS_MS) {
+        return false;
+      }
+      if (coalesceExistingUpdate && item.op === "update" && item.entry?.id === entry?.id) {
+        return false;
+      }
+      return true;
+    });
+    queue.push({
+      op,
+      entry,
+      timestamp: now,
+      ingestedByOrigins: []
+    });
+    if (queue.length > 100) {
+      queue.splice(0, queue.length - 100);
+    }
+    await chrome.storage.local.set({ [STORAGE_KEYS.PENDING_BOOKMARKS]: queue });
+    return queue.length;
+  }
+  async function countOpenAppDirectoryTabs() {
+    try {
+      const tabs = await chrome.tabs.query({});
+      return tabs.filter((t) => isAppDirectoryTab(t.url, t.title) && !t.discarded).length;
+    } catch {
+      return 0;
+    }
+  }
   function isAppDirectoryTab(url, title) {
     if (!url) return false;
     const u = url.toLowerCase();
@@ -614,7 +649,7 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
             const stored = res[STORAGE_KEYS.PENDING_BOOKMARKS];
             const rawQueue = Array.isArray(stored) ? stored : [];
             const now = Date.now();
-            const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1e3;
+            const SEVEN_DAYS_MS2 = 7 * 24 * 60 * 60 * 1e3;
             const pendingEntries = [];
             for (const item of rawQueue) {
               if (!item) continue;
@@ -622,9 +657,12 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
               const entryData = isStructured ? item.entry : item;
               const timestamp = isStructured ? item.timestamp : now;
               const ingestedByOrigins = isStructured && Array.isArray(item.ingestedByOrigins) ? item.ingestedByOrigins : [];
-              if (now - timestamp > SEVEN_DAYS_MS) continue;
+              if (now - timestamp > SEVEN_DAYS_MS2) continue;
               if (!origin || !ingestedByOrigins.includes(origin)) {
-                pendingEntries.push(entryData);
+                pendingEntries.push({
+                  ...entryData,
+                  __pendingOp: item.op === "update" ? "update" : "create"
+                });
               }
             }
             safeSendResponse({ pendingEntries });
@@ -644,7 +682,7 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
             const stored = res[STORAGE_KEYS.PENDING_BOOKMARKS];
             const rawQueue = Array.isArray(stored) ? stored : [];
             const now = Date.now();
-            const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1e3;
+            const SEVEN_DAYS_MS2 = 7 * 24 * 60 * 60 * 1e3;
             const updatedQueue = [];
             for (const item of rawQueue) {
               if (!item) continue;
@@ -652,13 +690,14 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
               const entryData = isStructured ? item.entry : item;
               const timestamp = isStructured ? item.timestamp : now;
               const ingestedByOrigins = isStructured && Array.isArray(item.ingestedByOrigins) ? [...item.ingestedByOrigins] : [];
-              if (now - timestamp > SEVEN_DAYS_MS) continue;
+              if (now - timestamp > SEVEN_DAYS_MS2) continue;
               const isMatch = entryIds.length === 0 || entryIds.includes(entryData.id);
               if (isMatch && origin && !ingestedByOrigins.includes(origin)) {
                 ingestedByOrigins.push(origin);
               }
               if (ingestedByOrigins.length < 2) {
                 updatedQueue.push({
+                  ...isStructured && item.op ? { op: item.op } : {},
                   entry: entryData,
                   timestamp,
                   ingestedByOrigins
@@ -694,26 +733,7 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
               safeSendResponse({ success: false, error: "No entry provided" });
               return;
             }
-            const currentData = await chrome.storage.local.get([STORAGE_KEYS.PENDING_BOOKMARKS]);
-            const rawQueue = Array.isArray(currentData[STORAGE_KEYS.PENDING_BOOKMARKS]) ? currentData[STORAGE_KEYS.PENDING_BOOKMARKS] : [];
-            const now = Date.now();
-            const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1e3;
-            const queue = rawQueue.filter((item) => {
-              if (!item) return false;
-              if (typeof item.timestamp === "number" && now - item.timestamp > SEVEN_DAYS_MS) {
-                return false;
-              }
-              return true;
-            });
-            queue.push({
-              entry,
-              timestamp: now,
-              ingestedByOrigins: []
-            });
-            if (queue.length > 100) {
-              queue.splice(0, queue.length - 100);
-            }
-            await chrome.storage.local.set({ [STORAGE_KEYS.PENDING_BOOKMARKS]: queue });
+            const pendingCount = await enqueuePendingItem("create", entry);
             if (Array.isArray(entry.categories) && entry.categories.length > 0) {
               try {
                 const catRes = await chrome.storage.local.get([STORAGE_KEYS.CACHED_CATEGORIES]);
@@ -765,26 +785,19 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
             } catch (cacheErr) {
               console.warn("[AppDirectory] Failed to update cached entries:", cacheErr);
             }
-            let openAppDirTabCount = 0;
-            try {
-              const tabs = await chrome.tabs.query({});
-              openAppDirTabCount = tabs.filter(
-                (t) => isAppDirectoryTab(t.url, t.title) && !t.discarded
-              ).length;
-            } catch (_) {
-            }
+            const openAppDirTabCount = await countOpenAppDirectoryTabs();
             if (openAppDirTabCount > 0) {
               safeSendResponse({
                 success: true,
                 direct: true,
                 tabCount: openAppDirTabCount,
-                pendingCount: queue.length
+                pendingCount
               });
             } else {
               safeSendResponse({
                 success: true,
                 queued: true,
-                pendingCount: queue.length
+                pendingCount
               });
             }
           } catch (err) {
@@ -792,6 +805,67 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
             safeSendResponse({
               success: false,
               error: err?.message || "Failed to save bookmark"
+            });
+          }
+        })();
+        return true;
+      }
+      case "UPDATE_BOOKMARK": {
+        (async () => {
+          try {
+            const update = message.update;
+            if (!update || !update.id || !update.url) {
+              safeSendResponse({ success: false, error: "Invalid bookmark update payload" });
+              return;
+            }
+            const pendingCount = await enqueuePendingItem("update", update, true);
+            try {
+              const entRes = await chrome.storage.local.get([STORAGE_KEYS.CACHED_ENTRIES]);
+              const rawEntries = entRes[STORAGE_KEYS.CACHED_ENTRIES];
+              const entriesList = Array.isArray(rawEntries) ? [...rawEntries] : [];
+              const existingIdx = entriesList.findIndex((e) => e && e.id === update.id);
+              if (existingIdx !== -1) {
+                const prev = entriesList[existingIdx];
+                const nextCached = {
+                  ...prev,
+                  url: update.url
+                };
+                if (typeof update.name === "string" && update.name.trim()) {
+                  nextCached.name = update.name.trim();
+                }
+                if (typeof update.description === "string") {
+                  nextCached.description = update.description;
+                }
+                if (update.iconUrl !== void 0) {
+                  nextCached.iconUrl = sanitizeCachedIconUrl(update.iconUrl, update.url);
+                  nextCached.icon = null;
+                }
+                entriesList[existingIdx] = nextCached;
+                await chrome.storage.local.set({ [STORAGE_KEYS.CACHED_ENTRIES]: entriesList });
+              }
+            } catch (cacheErr) {
+              console.warn("[AppDirectory] Failed to update cached entry in place:", cacheErr);
+            }
+            const openAppDirTabCount = await countOpenAppDirectoryTabs();
+            if (openAppDirTabCount > 0) {
+              safeSendResponse({
+                success: true,
+                direct: true,
+                tabCount: openAppDirTabCount,
+                pendingCount
+              });
+            } else {
+              safeSendResponse({
+                success: true,
+                queued: true,
+                pendingCount
+              });
+            }
+          } catch (err) {
+            console.error("[AppDirectory] UPDATE_BOOKMARK failed:", err);
+            safeSendResponse({
+              success: false,
+              error: err?.message || "Failed to update bookmark"
             });
           }
         })();
