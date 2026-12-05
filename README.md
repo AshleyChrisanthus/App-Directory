@@ -117,7 +117,7 @@ See [`extension/README.md`](extension/README.md) for full extension usage, hotke
 
 ### 1. Self-Hosted E2EE Cloud Sync
 App Directory includes a zero-knowledge reference worker in [`server/cloudflare-sync-worker.js`](server/cloudflare-sync-worker.js):
-- **Cloudflare Workers + KV:** Create a KV namespace named `SYNC_VAULTS`, bind it to `SYNC_VAULTS` in your Worker settings, and deploy [`server/cloudflare-sync-worker.js`](server/cloudflare-sync-worker.js). Paste your Worker URL into App Directory's **Cloud Sync** modal.
+- **Cloudflare Workers + KV:** Create a KV namespace named `SYNC_VAULTS`, bind it to `SYNC_VAULTS` in your Worker settings, and deploy [`server/cloudflare-sync-worker.js`](server/cloudflare-sync-worker.js). Paste your Worker URL into App Directory's **Cloud Sync** modal (or copy [`.env.example`](.env.example) to `.env.local` and set `SYNC_WORKER_URL` to pre-fill a default endpoint in local builds).
 - **Supabase:** Create a `sync_vaults` table with `vault_id text primary key`, `envelope jsonb not null`, and `updated_at timestamptz default now()`, then enter your Supabase project URL and anon key in the **Cloud Sync** modal.
 
 ### 2. AI Auto-Tagging (Google Gemini & Brave Search)

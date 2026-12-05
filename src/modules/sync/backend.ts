@@ -129,8 +129,17 @@ export class CustomWorkerLocker implements CloudLockerAdapter {
   private authHeader?: string;
 
   constructor(endpoint: string, authHeader?: string) {
-    this.endpoint = endpoint.replace(/\/+$/, '');
+    this.endpoint = (endpoint || '').trim().replace(/\/+$/, '');
     this.authHeader = authHeader;
+  }
+
+  private assertEndpoint(): string {
+    if (!this.endpoint) {
+      throw new Error(
+        'Sync server endpoint is not configured. Open Cloud Sync settings and enter your Cloudflare Worker URL.'
+      );
+    }
+    return this.endpoint;
   }
 
   private getHeaders(): HeadersInit {
@@ -147,7 +156,8 @@ export class CustomWorkerLocker implements CloudLockerAdapter {
   }
 
   async get(vaultId: string): Promise<EncryptedVaultEnvelope | null> {
-    const url = `${this.endpoint}/api/vault/${encodeURIComponent(vaultId)}`;
+    const base = this.assertEndpoint();
+    const url = `${base}/api/vault/${encodeURIComponent(vaultId)}`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
 
@@ -178,7 +188,8 @@ export class CustomWorkerLocker implements CloudLockerAdapter {
   }
 
   async put(vaultId: string, envelope: EncryptedVaultEnvelope): Promise<boolean> {
-    const url = `${this.endpoint}/api/vault/${encodeURIComponent(vaultId)}`;
+    const base = this.assertEndpoint();
+    const url = `${base}/api/vault/${encodeURIComponent(vaultId)}`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
 
@@ -274,7 +285,11 @@ export class SupabaseLocker implements CloudLockerAdapter {
   }
 }
 
-export const DEFAULT_CLOUDFLARE_WORKER_URL = 'https://app-directory-sync.example.workers.dev';
+export const DEFAULT_CLOUDFLARE_WORKER_URL: string = (
+  typeof __DEFAULT_SYNC_WORKER_URL__ === 'string' ? __DEFAULT_SYNC_WORKER_URL__ : ''
+)
+  .trim()
+  .replace(/\/+$/, '');
 
 /**
  * Factory to instantiate the appropriate adapter based on config.
@@ -284,7 +299,7 @@ export function createLockerAdapter(config: SyncConfig): CloudLockerAdapter {
     return new SupabaseLocker(config.supabaseUrl, config.supabaseAnonKey);
   }
 
-  const endpoint = config.customEndpoint || DEFAULT_CLOUDFLARE_WORKER_URL;
+  const endpoint = (config.customEndpoint || DEFAULT_CLOUDFLARE_WORKER_URL || '').trim();
   return new CustomWorkerLocker(endpoint, config.customAuthHeader);
 }
 

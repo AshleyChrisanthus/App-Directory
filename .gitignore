@@ -19,3 +19,8 @@ desktop.ini
 node_modules/
 scratch/
 
+# Environment variables (kept local, secret from GitHub)
+.env
+.env.local
+.env.*.local
+

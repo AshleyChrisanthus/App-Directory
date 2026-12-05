@@ -57,10 +57,12 @@ class SyncManager {
       if (raw) {
         this.config = JSON.parse(raw);
         if (this.config) {
-          // Upgrade legacy relay or missing endpoint to dedicated Cloudflare Worker
-          if (this.config.provider === 'relay' || !this.config.customEndpoint) {
+          // Upgrade legacy relay or missing endpoint when a build-time default URL exists
+          if (this.config.provider === 'relay' || (!this.config.customEndpoint && DEFAULT_CLOUDFLARE_WORKER_URL)) {
             this.config.provider = 'custom';
-            this.config.customEndpoint = DEFAULT_CLOUDFLARE_WORKER_URL;
+            if (!this.config.customEndpoint && DEFAULT_CLOUDFLARE_WORKER_URL) {
+              this.config.customEndpoint = DEFAULT_CLOUDFLARE_WORKER_URL;
+            }
             this.saveConfig(this.config);
           }
           if (this.config.enabled) {
@@ -166,8 +168,26 @@ class SyncManager {
     return state.folders || loadFolders() || [];
   }
 
+  getEffectiveEndpoint(): string {
+    return (this.config?.customEndpoint || DEFAULT_CLOUDFLARE_WORKER_URL || '').trim().replace(/\/+$/, '');
+  }
+
+  updateEndpoint(endpoint: string): void {
+    const clean = (endpoint || '').trim().replace(/\/+$/, '');
+    if (this.config) {
+      this.config.provider = 'custom';
+      this.config.customEndpoint = clean || undefined;
+      this.saveConfig(this.config);
+    }
+  }
+
   // ── Vault Setup & Pairing ──────────────────────────────────
-  async createNewVault(): Promise<SyncConfig> {
+  async createNewVault(customEndpoint?: string): Promise<SyncConfig> {
+    const endpoint = (customEndpoint ?? DEFAULT_CLOUDFLARE_WORKER_URL).trim().replace(/\/+$/, '');
+    if (!endpoint) {
+      throw new Error('Please enter your Sync Server Worker URL before creating a vault.');
+    }
+
     const secretKey = await generateSecretKey();
     const deviceId = this.getDeviceId();
     let vaultId = generateVaultId();
@@ -192,7 +212,7 @@ class SyncManager {
       vaultId,
       secretKey,
       provider: 'custom',
-      customEndpoint: DEFAULT_CLOUDFLARE_WORKER_URL,
+      customEndpoint: endpoint,
       autoSync: true,
       deviceId,
       lastSyncedAt: new Date().toISOString()
@@ -221,9 +241,14 @@ class SyncManager {
   ): SyncConfig {
     const cleanVaultId = vaultId.trim();
     const cleanSecretKey = secretKey.trim();
+    const cleanEndpoint = (customEndpoint || DEFAULT_CLOUDFLARE_WORKER_URL || '').trim().replace(/\/+$/, '');
 
     if (!cleanVaultId || !cleanSecretKey) {
       throw new Error('Vault ID and Secret Key are required to pair.');
+    }
+
+    if (provider === 'custom' && !cleanEndpoint) {
+      throw new Error('Sync server endpoint is required. Paste a full pairing link or enter your Worker URL.');
     }
 
     const newConfig: SyncConfig = {
@@ -231,7 +256,7 @@ class SyncManager {
       vaultId: cleanVaultId,
       secretKey: cleanSecretKey,
       provider,
-      customEndpoint: provider === 'custom' ? (customEndpoint || DEFAULT_CLOUDFLARE_WORKER_URL) : undefined,
+      customEndpoint: provider === 'custom' ? cleanEndpoint : undefined,
       autoSync: true,
       deviceId: this.getDeviceId()
     };
@@ -260,13 +285,14 @@ class SyncManager {
       ? 'https://smooth-harbor-jsy6.here.now/'
       : window.location.origin + window.location.pathname;
 
+    const endpoint = this.getEffectiveEndpoint();
     const isDefaultWorker =
-      !this.config.customEndpoint || this.config.customEndpoint === DEFAULT_CLOUDFLARE_WORKER_URL;
+      Boolean(DEFAULT_CLOUDFLARE_WORKER_URL) && (!endpoint || endpoint === DEFAULT_CLOUDFLARE_WORKER_URL);
 
-    // Compact hash: omit redundant endpoint when using the default Cloudflare Worker
+    // Compact hash: omit redundant endpoint when using a configured build-time default Worker
     const hash = isDefaultWorker
       ? `sync=v1:${this.config.vaultId}:${this.config.secretKey}`
-      : `sync=v1:${this.config.vaultId}:${this.config.secretKey}:${this.config.provider}:${encodeURIComponent(this.config.customEndpoint || '')}`;
+      : `sync=v1:${this.config.vaultId}:${this.config.secretKey}:${this.config.provider}:${encodeURIComponent(endpoint)}`;
 
     return `${base}#${hash}`;
   }
@@ -280,7 +306,7 @@ class SyncManager {
       const hash = window.location.hash;
       if (!hash || !hash.includes('sync=v1:')) return false;
 
-      const match = hash.match(/sync=v1:([^:]+):([^:]+)(?::([^:]+))?(?::([^:]+))?/);
+      const match = hash.match(/sync=v1:([^:]+):([^:]+)(?::([^:]+))?(?::(.+))?/);
       if (match) {
         const vaultId = match[1];
         const secretKey = match[2];

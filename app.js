@@ -9912,8 +9912,16 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
     constructor(endpoint, authHeader) {
       __publicField(this, "endpoint");
       __publicField(this, "authHeader");
-      this.endpoint = endpoint.replace(/\/+$/, "");
+      this.endpoint = (endpoint || "").trim().replace(/\/+$/, "");
       this.authHeader = authHeader;
+    }
+    assertEndpoint() {
+      if (!this.endpoint) {
+        throw new Error(
+          "Sync server endpoint is not configured. Open Cloud Sync settings and enter your Cloudflare Worker URL."
+        );
+      }
+      return this.endpoint;
     }
     getHeaders() {
       const headers = {
@@ -9926,7 +9934,8 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
       return headers;
     }
     async get(vaultId) {
-      const url = `${this.endpoint}/api/vault/${encodeURIComponent(vaultId)}`;
+      const base = this.assertEndpoint();
+      const url = `${base}/api/vault/${encodeURIComponent(vaultId)}`;
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 1e4);
       try {
@@ -9953,7 +9962,8 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
       }
     }
     async put(vaultId, envelope) {
-      const url = `${this.endpoint}/api/vault/${encodeURIComponent(vaultId)}`;
+      const base = this.assertEndpoint();
+      const url = `${base}/api/vault/${encodeURIComponent(vaultId)}`;
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 1e4);
       try {
@@ -10028,12 +10038,12 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
       return true;
     }
   };
-  var DEFAULT_CLOUDFLARE_WORKER_URL = "https://app-directory-sync.example.workers.dev";
+  var DEFAULT_CLOUDFLARE_WORKER_URL = (true ? "" : "").trim().replace(/\/+$/, "");
   function createLockerAdapter(config) {
     if (config.provider === "supabase" && config.supabaseUrl && config.supabaseAnonKey) {
       return new SupabaseLocker(config.supabaseUrl, config.supabaseAnonKey);
     }
-    const endpoint = config.customEndpoint || DEFAULT_CLOUDFLARE_WORKER_URL;
+    const endpoint = (config.customEndpoint || DEFAULT_CLOUDFLARE_WORKER_URL || "").trim();
     return new CustomWorkerLocker(endpoint, config.customAuthHeader);
   }
 
@@ -10429,9 +10439,11 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
         if (raw) {
           this.config = JSON.parse(raw);
           if (this.config) {
-            if (this.config.provider === "relay" || !this.config.customEndpoint) {
+            if (this.config.provider === "relay" || !this.config.customEndpoint && DEFAULT_CLOUDFLARE_WORKER_URL) {
               this.config.provider = "custom";
-              this.config.customEndpoint = DEFAULT_CLOUDFLARE_WORKER_URL;
+              if (!this.config.customEndpoint && DEFAULT_CLOUDFLARE_WORKER_URL) {
+                this.config.customEndpoint = DEFAULT_CLOUDFLARE_WORKER_URL;
+              }
               this.saveConfig(this.config);
             }
             if (this.config.enabled) {
@@ -10528,8 +10540,23 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
     getLocalFolders() {
       return state.folders || loadFolders() || [];
     }
+    getEffectiveEndpoint() {
+      return (this.config?.customEndpoint || DEFAULT_CLOUDFLARE_WORKER_URL || "").trim().replace(/\/+$/, "");
+    }
+    updateEndpoint(endpoint) {
+      const clean = (endpoint || "").trim().replace(/\/+$/, "");
+      if (this.config) {
+        this.config.provider = "custom";
+        this.config.customEndpoint = clean || void 0;
+        this.saveConfig(this.config);
+      }
+    }
     // ── Vault Setup & Pairing ──────────────────────────────────
-    async createNewVault() {
+    async createNewVault(customEndpoint) {
+      const endpoint = (customEndpoint ?? DEFAULT_CLOUDFLARE_WORKER_URL).trim().replace(/\/+$/, "");
+      if (!endpoint) {
+        throw new Error("Please enter your Sync Server Worker URL before creating a vault.");
+      }
       const secretKey = await generateSecretKey();
       const deviceId = this.getDeviceId();
       let vaultId = generateVaultId();
@@ -10550,7 +10577,7 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
         vaultId,
         secretKey,
         provider: "custom",
-        customEndpoint: DEFAULT_CLOUDFLARE_WORKER_URL,
+        customEndpoint: endpoint,
         autoSync: true,
         deviceId,
         lastSyncedAt: (/* @__PURE__ */ new Date()).toISOString()
@@ -10568,15 +10595,19 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
     joinVault(vaultId, secretKey, provider = "custom", customEndpoint = DEFAULT_CLOUDFLARE_WORKER_URL) {
       const cleanVaultId = vaultId.trim();
       const cleanSecretKey = secretKey.trim();
+      const cleanEndpoint = (customEndpoint || DEFAULT_CLOUDFLARE_WORKER_URL || "").trim().replace(/\/+$/, "");
       if (!cleanVaultId || !cleanSecretKey) {
         throw new Error("Vault ID and Secret Key are required to pair.");
+      }
+      if (provider === "custom" && !cleanEndpoint) {
+        throw new Error("Sync server endpoint is required. Paste a full pairing link or enter your Worker URL.");
       }
       const newConfig = {
         enabled: true,
         vaultId: cleanVaultId,
         secretKey: cleanSecretKey,
         provider,
-        customEndpoint: provider === "custom" ? customEndpoint || DEFAULT_CLOUDFLARE_WORKER_URL : void 0,
+        customEndpoint: provider === "custom" ? cleanEndpoint : void 0,
         autoSync: true,
         deviceId: this.getDeviceId()
       };
@@ -10592,8 +10623,9 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
       if (!this.config) return "";
       const isLocal = typeof window !== "undefined" && (window.location.protocol === "file:" || window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
       const base = isLocal ? "https://smooth-harbor-jsy6.here.now/" : window.location.origin + window.location.pathname;
-      const isDefaultWorker = !this.config.customEndpoint || this.config.customEndpoint === DEFAULT_CLOUDFLARE_WORKER_URL;
-      const hash = isDefaultWorker ? `sync=v1:${this.config.vaultId}:${this.config.secretKey}` : `sync=v1:${this.config.vaultId}:${this.config.secretKey}:${this.config.provider}:${encodeURIComponent(this.config.customEndpoint || "")}`;
+      const endpoint = this.getEffectiveEndpoint();
+      const isDefaultWorker = Boolean(DEFAULT_CLOUDFLARE_WORKER_URL) && (!endpoint || endpoint === DEFAULT_CLOUDFLARE_WORKER_URL);
+      const hash = isDefaultWorker ? `sync=v1:${this.config.vaultId}:${this.config.secretKey}` : `sync=v1:${this.config.vaultId}:${this.config.secretKey}:${this.config.provider}:${encodeURIComponent(endpoint)}`;
       return `${base}#${hash}`;
     }
     /**
@@ -10604,7 +10636,7 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
       try {
         const hash = window.location.hash;
         if (!hash || !hash.includes("sync=v1:")) return false;
-        const match = hash.match(/sync=v1:([^:]+):([^:]+)(?::([^:]+))?(?::([^:]+))?/);
+        const match = hash.match(/sync=v1:([^:]+):([^:]+)(?::([^:]+))?(?::(.+))?/);
         if (match) {
           const vaultId = match[1];
           const secretKey = match[2];
@@ -10786,6 +10818,20 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
         </div>
       </div>
 
+      <div class="sync-form-group" style="margin-bottom: 14px;">
+        <label class="sync-label" for="syncSetupEndpointInput">Sync Server Endpoint (Cloudflare Worker URL)</label>
+        <input
+          type="url"
+          id="syncSetupEndpointInput"
+          class="sync-input"
+          placeholder="https://your-sync-worker.workers.dev"
+          value="${escapeHtml(DEFAULT_CLOUDFLARE_WORKER_URL)}"
+        />
+        <div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">
+          Deploy <code>server/cloudflare-sync-worker.js</code> and paste your Worker URL here. (Optional if joining with a full QR pairing link.)
+        </div>
+      </div>
+
       <div class="sync-actions-grid" id="syncSetupChoices">
         <div class="sync-choice-card" id="btnCreateNewVault">
           <div class="sync-choice-icon">
@@ -10889,6 +10935,20 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
           <label class="sync-label">Vault ID:</label>
           <input type="text" class="sync-input" value="${config?.vaultId || ""}" readonly style="font-family: monospace; font-size: 11px;" />
         </div>
+
+        <div class="sync-form-group" style="margin-top: 10px;">
+          <label class="sync-label" for="syncActiveEndpointInput">Sync Server Endpoint:</label>
+          <div style="display: flex; gap: 6px;">
+            <input
+              type="url"
+              class="sync-input"
+              id="syncActiveEndpointInput"
+              placeholder="https://your-sync-worker.workers.dev"
+              value="${escapeHtml(syncManager.getEffectiveEndpoint())}"
+            />
+            <button type="button" class="btn btn-secondary btn-sm" id="btnSaveSyncEndpoint">Save</button>
+          </div>
+        </div>
       </div>
 
       <div class="sync-danger-section" style="margin-top: 20px; border-top: 1px solid var(--border-color); padding-top: 14px; display: flex; justify-content: space-between; align-items: center;">
@@ -10913,15 +10973,23 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
     backdrop.onclick = (e) => {
       if (e.target === backdrop) closeSyncModal();
     };
+    const setupEndpointInput = backdrop.querySelector("#syncSetupEndpointInput");
     const btnCreate = backdrop.querySelector("#btnCreateNewVault");
     if (btnCreate) {
       btnCreate.addEventListener("click", async () => {
+        const endpoint = (setupEndpointInput?.value || DEFAULT_CLOUDFLARE_WORKER_URL).trim();
+        if (!endpoint || !/^https?:\/\//i.test(endpoint)) {
+          showToast("Please enter a valid Sync Server URL (https://...)");
+          setupEndpointInput?.focus();
+          return;
+        }
         try {
           btnCreate.classList.add("loading");
-          await syncManager.createNewVault();
+          await syncManager.createNewVault(endpoint);
           showToast("Sync vault created and paired!");
           renderSyncModalContent();
         } catch (err) {
+          btnCreate.classList.remove("loading");
           showToast(`Error creating vault: ${err.message}`, 4e3);
         }
       });
@@ -10986,7 +11054,7 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
         let provider = "custom";
         let customEndpoint;
         if (raw.includes("sync=v1:")) {
-          const match = raw.match(/sync=v1:([^:]+):([^:]+)(?::([^:]+))?(?::([^:]+))?/);
+          const match = raw.match(/sync=v1:([^:]+):([^:]+)(?::([^:]+))?(?::(.+))?/);
           if (match) {
             vaultId = match[1];
             secretKey = match[2];
@@ -10998,8 +11066,16 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
           vaultId = parts[0];
           secretKey = parts[1];
         }
+        if (!customEndpoint && provider === "custom") {
+          customEndpoint = (setupEndpointInput?.value || DEFAULT_CLOUDFLARE_WORKER_URL).trim();
+        }
         if (!vaultId || !secretKey) {
           showToast("Invalid pairing format. Expected link or vaultId:secretKey.");
+          return;
+        }
+        if (provider === "custom" && (!customEndpoint || !/^https?:\/\//i.test(customEndpoint))) {
+          showToast("Please enter a valid Sync Server URL (https://...) above or use a full pairing link.");
+          setupEndpointInput?.focus();
           return;
         }
         try {
@@ -11032,6 +11108,21 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
         navigator.clipboard.writeText(pairingUrlInput.value).then(() => {
           showToast("Pairing link copied to clipboard!");
         });
+      });
+    }
+    const btnSaveSyncEndpoint = backdrop.querySelector("#btnSaveSyncEndpoint");
+    const activeEndpointInput = backdrop.querySelector("#syncActiveEndpointInput");
+    if (btnSaveSyncEndpoint && activeEndpointInput) {
+      btnSaveSyncEndpoint.addEventListener("click", () => {
+        const val = activeEndpointInput.value.trim();
+        if (!val || !/^https?:\/\//i.test(val)) {
+          showToast("Please enter a valid Sync Server URL (https://...)");
+          activeEndpointInput.focus();
+          return;
+        }
+        syncManager.updateEndpoint(val);
+        showToast("Sync server endpoint updated!");
+        renderSyncModalContent();
       });
     }
     const btnDisconnect = backdrop.querySelector("#btnDisconnectVault");

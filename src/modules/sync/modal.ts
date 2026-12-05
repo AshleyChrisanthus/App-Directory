@@ -1,7 +1,8 @@
 import { syncManager } from './sync-manager';
+import { DEFAULT_CLOUDFLARE_WORKER_URL } from './backend';
 import { generateQrSvg } from './qr';
 import { QrCameraScanner } from './scanner';
-import { showToast } from '../../utils/dom';
+import { escapeHtml, showToast } from '../../utils/dom';
 
 let scanner: QrCameraScanner | null = null;
 
@@ -66,6 +67,20 @@ function renderSyncModalContent(): void {
         <div class="sync-intro-text">
           <h3>Zero-Knowledge Cloud Sync</h3>
           <p>Seamlessly synchronize bookmarks, folders, and tags between your desktop and mobile devices. All data is encrypted client-side with <strong>AES-GCM (256-bit)</strong> before leaving your browser.</p>
+        </div>
+      </div>
+
+      <div class="sync-form-group" style="margin-bottom: 14px;">
+        <label class="sync-label" for="syncSetupEndpointInput">Sync Server Endpoint (Cloudflare Worker URL)</label>
+        <input
+          type="url"
+          id="syncSetupEndpointInput"
+          class="sync-input"
+          placeholder="https://your-sync-worker.workers.dev"
+          value="${escapeHtml(DEFAULT_CLOUDFLARE_WORKER_URL)}"
+        />
+        <div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">
+          Deploy <code>server/cloudflare-sync-worker.js</code> and paste your Worker URL here. (Optional if joining with a full QR pairing link.)
         </div>
       </div>
 
@@ -178,6 +193,20 @@ function renderSyncModalContent(): void {
           <label class="sync-label">Vault ID:</label>
           <input type="text" class="sync-input" value="${config?.vaultId || ''}" readonly style="font-family: monospace; font-size: 11px;" />
         </div>
+
+        <div class="sync-form-group" style="margin-top: 10px;">
+          <label class="sync-label" for="syncActiveEndpointInput">Sync Server Endpoint:</label>
+          <div style="display: flex; gap: 6px;">
+            <input
+              type="url"
+              class="sync-input"
+              id="syncActiveEndpointInput"
+              placeholder="https://your-sync-worker.workers.dev"
+              value="${escapeHtml(syncManager.getEffectiveEndpoint())}"
+            />
+            <button type="button" class="btn btn-secondary btn-sm" id="btnSaveSyncEndpoint">Save</button>
+          </div>
+        </div>
       </div>
 
       <div class="sync-danger-section" style="margin-top: 20px; border-top: 1px solid var(--border-color); padding-top: 14px; display: flex; justify-content: space-between; align-items: center;">
@@ -208,15 +237,23 @@ function attachSyncModalEvents(): void {
   };
 
   // Setup view events
+  const setupEndpointInput = backdrop.querySelector('#syncSetupEndpointInput') as HTMLInputElement | null;
   const btnCreate = backdrop.querySelector('#btnCreateNewVault');
   if (btnCreate) {
     btnCreate.addEventListener('click', async () => {
+      const endpoint = (setupEndpointInput?.value || DEFAULT_CLOUDFLARE_WORKER_URL).trim();
+      if (!endpoint || !/^https?:\/\//i.test(endpoint)) {
+        showToast('Please enter a valid Sync Server URL (https://...)');
+        setupEndpointInput?.focus();
+        return;
+      }
       try {
         btnCreate.classList.add('loading');
-        await syncManager.createNewVault();
+        await syncManager.createNewVault(endpoint);
         showToast('Sync vault created and paired!');
         renderSyncModalContent();
       } catch (err: any) {
+        btnCreate.classList.remove('loading');
         showToast(`Error creating vault: ${err.message}`, 4000);
       }
     });
@@ -291,7 +328,7 @@ function attachSyncModalEvents(): void {
       let customEndpoint: string | undefined;
 
       if (raw.includes('sync=v1:')) {
-        const match = raw.match(/sync=v1:([^:]+):([^:]+)(?::([^:]+))?(?::([^:]+))?/);
+        const match = raw.match(/sync=v1:([^:]+):([^:]+)(?::([^:]+))?(?::(.+))?/);
         if (match) {
           vaultId = match[1];
           secretKey = match[2];
@@ -304,8 +341,18 @@ function attachSyncModalEvents(): void {
         secretKey = parts[1];
       }
 
+      if (!customEndpoint && provider === 'custom') {
+        customEndpoint = (setupEndpointInput?.value || DEFAULT_CLOUDFLARE_WORKER_URL).trim();
+      }
+
       if (!vaultId || !secretKey) {
         showToast('Invalid pairing format. Expected link or vaultId:secretKey.');
+        return;
+      }
+
+      if (provider === 'custom' && (!customEndpoint || !/^https?:\/\//i.test(customEndpoint))) {
+        showToast('Please enter a valid Sync Server URL (https://...) above or use a full pairing link.');
+        setupEndpointInput?.focus();
         return;
       }
 
@@ -343,6 +390,22 @@ function attachSyncModalEvents(): void {
       navigator.clipboard.writeText(pairingUrlInput.value).then(() => {
         showToast('Pairing link copied to clipboard!');
       });
+    });
+  }
+
+  const btnSaveSyncEndpoint = backdrop.querySelector('#btnSaveSyncEndpoint');
+  const activeEndpointInput = backdrop.querySelector('#syncActiveEndpointInput') as HTMLInputElement | null;
+  if (btnSaveSyncEndpoint && activeEndpointInput) {
+    btnSaveSyncEndpoint.addEventListener('click', () => {
+      const val = activeEndpointInput.value.trim();
+      if (!val || !/^https?:\/\//i.test(val)) {
+        showToast('Please enter a valid Sync Server URL (https://...)');
+        activeEndpointInput.focus();
+        return;
+      }
+      syncManager.updateEndpoint(val);
+      showToast('Sync server endpoint updated!');
+      renderSyncModalContent();
     });
   }
 

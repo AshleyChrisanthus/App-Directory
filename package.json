@@ -4,11 +4,12 @@
   "private": true,
   "description": "App Directory - Bookmarks and Web Applications Manager",
   "scripts": {
-    "build": "esbuild src/main.ts --bundle --outfile=app.js --format=iife --target=es2020 --sourcemap",
+    "build": "node scripts/build.js",
+    "build:clean": "node scripts/build.js --no-env",
     "build:extension": "esbuild src/extension/background.ts src/extension/content.ts src/extension/bridge.ts --bundle --outdir=extension/dist --target=chrome100 --loader:.css=text --sourcemap",
     "build:all": "npm run build && npm run build:extension",
     "typecheck": "tsc --noEmit",
-    "watch": "esbuild src/main.ts --bundle --outfile=app.js --format=iife --target=es2020 --sourcemap --watch",
+    "watch": "node scripts/build.js --watch",
     "deploy": "node scripts/deploy_herenow.js"
   },
   "devDependencies": {
