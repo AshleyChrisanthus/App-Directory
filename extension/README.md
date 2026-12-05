@@ -19,7 +19,7 @@ npm run build:extension
 3. Click the **Load unpacked** button in the top-left.
 4. Select the `extension` folder inside this repository:
    ```
-   c:\Antigravity Projects\App Directory\extension
+   <path-to-repo>/extension
    ```
 5. You should now see **App Directory Companion** in your extensions list!
 
@@ -58,12 +58,13 @@ Access your entire saved website directory from **any webpage** instantly withou
 
 1. Press **`Alt + K`** on any webpage (keeps `Cmd/Ctrl + K` completely free for websites' own native search modals).
 2. Type to search across website titles, domains, descriptions, folders, and category tags with instant real-time filtering.
-3. **Three Open Choices Upon Selection:**
+3. **Four Actions Upon Selection:**
    - **📄 Open in Current Tab** (`Enter` or `1`): Navigates the active tab to the chosen website.
    - **↗️ Open in New Tab** (`Ctrl + Enter` or `2`): Opens in a new foreground tab and switches to it.
    - **⧉ Open in New Background Tab** (`Shift + Enter` or `3`): Opens silently in a new background tab without leaving your current page. The palette stays open with a brief confirmation toast so you can continue searching or opening additional sites until you press `Esc` or click outside!
+   - **🔄 Update Link to Current Page** (`4`): Replaces the selected entry's saved URL with the active tab's current URL in place.
 4. **Mouse & Power Shortcuts:**
-   - Hovering over any website item reveals 3 discrete quick-action buttons (`📄`, `↗️`, `⧉`) to open in that mode with a single click.
+   - Hovering over any website item reveals discrete quick-action buttons (`📄`, `↗️`, `⧉`, `🔄`) to run any mode with a single click.
    - Press `Esc` or `Backspace` to back out of choices or dismiss the palette.
 
 ---
@@ -81,7 +82,7 @@ The Companion extension includes an automated **AI Website Taxonomy Classifier**
 5. Click **Save Settings**.
 
 ### 🏷️ How Automated Tagging Works
-* **Zero-Click Auto-Classification:** Whenever you open the modal on any webpage, the extension extracts the page's headings, meta tags, schema.org data, and visible text, feeding it to Gemini Flash in ~500ms.
+* **Two-Stage AI Classification:** Whenever you open the modal on a new webpage, the extension extracts the page's headings, meta tags, schema.org data, and visible text. Stage 1 scores existing categories via `gemini-decision-1` and only routes to Stage 2 generative Gemini models (with optional fallback models) when a new category is needed.
 * **Method Attribution Badge:**
   - `✨ AI: Direct DOM`: Inferred directly from the live page text and metadata.
   - `🔍 AI: Brave Search`: Grounded via Brave Search (for sparse landing pages or when forced).
