@@ -10,7 +10,7 @@ export function categorizeModelFamily(cleanName: string): 'flash' | 'flash-lite'
   if (lower.includes('flash-lite') || lower.includes('-8b')) {
     return 'flash-lite';
   }
-  if (lower.includes('preview') || lower.includes('exp') || lower.includes('3.8')) {
+  if (lower.includes('preview') || lower.includes('exp')) {
     return 'preview';
   }
   if (lower.includes('flash')) {
@@ -47,12 +47,15 @@ export async function fetchAvailableModels(apiKey: string): Promise<{
     };
   }
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`;
+  const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models';
 
   try {
     const res = await fetch(endpoint, {
       method: 'GET',
-      headers: { 'Accept': 'application/json' }
+      headers: {
+        'Accept': 'application/json',
+        'x-goog-api-key': key
+      }
     });
 
     if (!res.ok) {

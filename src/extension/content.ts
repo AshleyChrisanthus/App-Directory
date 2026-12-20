@@ -233,8 +233,9 @@ function renderModal(
           <div class="ad-form-group">
             <label class="ad-form-label" for="ad-gemini-model-select">Gemini Model</label>
             <select id="ad-gemini-model-select" class="ad-select">
-              <option value="gemini-2.5-flash">Gemini 2.5 Flash (Default - Fast & Free)</option>
+              <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Default - Fast & Free)</option>
               <option value="gemini-3.8-flash">Gemini 3.8 Flash (Latest Flash)</option>
+              <option value="gemini-3.6-flash">Gemini 3.6 Flash (Standard Flash)</option>
             </select>
           </div>
 
@@ -253,7 +254,7 @@ function renderModal(
 
           <label class="ad-checkbox-row">
             <input type="checkbox" id="ad-decision-fastpath-check" checked>
-            <span>Use Gemini Decision 1 fast-path before Flash</span>
+            <span>Use Gemini Decision 2 fast-path before Flash</span>
           </label>
         </div>
         <div class="ad-settings-footer">
@@ -652,18 +653,17 @@ function renderModal(
         const models = (Array.isArray(s.discoveredModels) && s.discoveredModels.length > 0)
           ? s.discoveredModels
           : [
-              { name: 'gemini-2.5-flash', displayName: 'Gemini 2.5 Flash' },
-              { name: 'gemini-2.5-flash-lite', displayName: 'Gemini 2.5 Flash Lite' },
-              { name: 'gemini-2.0-flash', displayName: 'Gemini 2.0 Flash' },
-              { name: 'gemini-2.0-flash-lite', displayName: 'Gemini 2.0 Flash Lite' },
-              { name: 'gemini-3.8-flash', displayName: 'Gemini 3.8 Flash' }
+              { name: 'gemini-3.5-flash-lite', displayName: 'Gemini 3.5 Flash-Lite' },
+              { name: 'gemini-3.8-flash', displayName: 'Gemini 3.8 Flash' },
+              { name: 'gemini-3.6-flash', displayName: 'Gemini 3.6 Flash' },
+              { name: 'gemini-2.5-flash-lite', displayName: 'Gemini 2.5 Flash-Lite' }
             ];
         geminiModelSelect.innerHTML = '';
         models.forEach((m: any) => {
           const opt = document.createElement('option');
           opt.value = m.name;
           opt.textContent = `${m.displayName || m.name} (${m.name})`;
-          if (m.name === (s.geminiModel || 'gemini-2.5-flash')) {
+          if (m.name === (s.geminiModel || 'gemini-3.5-flash-lite')) {
             opt.selected = true;
           }
           geminiModelSelect.appendChild(opt);
@@ -688,8 +688,8 @@ function renderModal(
     settingsSaveBtn.addEventListener('click', () => {
       const newSettings: ExtensionSettings = {
         geminiApiKey: geminiKeyInput?.value.trim() || '',
-        geminiModel: geminiModelSelect?.value || 'gemini-2.5-flash',
-        geminiFallbackModels: lastLoadedSettings?.geminiFallbackModels || ['gemini-2.5-flash-lite'],
+        geminiModel: geminiModelSelect?.value || 'gemini-3.5-flash-lite',
+        geminiFallbackModels: lastLoadedSettings?.geminiFallbackModels || ['gemini-3.8-flash'],
         discoveredModels: lastLoadedSettings?.discoveredModels,
         braveApiKey: braveKeyInput?.value.trim() || '',
         autoClassify: autoclassifyCheck?.checked ?? true,
@@ -730,7 +730,7 @@ function renderModal(
       } else if (res?.error === 'SERVICE_OVERLOADED_503') {
         classifyBadge.className = 'ad-classify-badge ad-badge-error';
         classifyBadge.innerHTML = '⚠️ Overloaded (503)';
-        classifyBadge.title = 'Gemini service overloaded. Add a fallback model (e.g. 2.5 Flash Lite) in Settings.';
+        classifyBadge.title = 'Gemini service overloaded. Add a fallback model (e.g. 3.8 Flash) in Settings.';
       } else if (res?.error === 'INVALID_API_KEY') {
         classifyBadge.className = 'ad-classify-badge ad-badge-error';
         classifyBadge.innerHTML = '⚠️ Invalid Key';

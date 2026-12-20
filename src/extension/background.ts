@@ -2,7 +2,14 @@
 
 import { TAXONOMY_SYSTEM_PROMPT, buildTaxonomyUserPrompt } from './taxonomy';
 import { getEntryFolderIds } from '../utils/collections';
-import { classifyWithDecisionsApi, GEMINI_DECISION_MODEL } from './decisions';
+import {
+  classifyWithDecisionsApi,
+  GEMINI_DECISION_MODEL,
+  DEFAULT_GENERATIVE_MODEL,
+  DEFAULT_FALLBACK_MODELS,
+  migrateDeprecatedModelId,
+  migrateDeprecatedFallbackModels
+} from './decisions';
 import {
   ExtractedPageContext,
   ExtensionSettings,
@@ -312,10 +319,17 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             STORAGE_KEYS.SETTINGS_USE_DECISION_FAST_PATH,
             STORAGE_KEYS.SETTINGS_DECISION_THRESHOLD
           ]);
+          const migratedModel = migrateDeprecatedModelId(
+            res[STORAGE_KEYS.SETTINGS_GEMINI_MODEL] as string | undefined
+          );
+          const migratedFallbacks = migrateDeprecatedFallbackModels(
+            res[STORAGE_KEYS.SETTINGS_GEMINI_FALLBACK_MODELS],
+            migratedModel
+          );
           safeSendResponse({
             geminiApiKey: res[STORAGE_KEYS.SETTINGS_GEMINI_KEY] || '',
-            geminiModel: res[STORAGE_KEYS.SETTINGS_GEMINI_MODEL] || 'gemini-2.5-flash',
-            geminiFallbackModels: res[STORAGE_KEYS.SETTINGS_GEMINI_FALLBACK_MODELS] || ['gemini-2.5-flash-lite'],
+            geminiModel: migratedModel,
+            geminiFallbackModels: migratedFallbacks,
             discoveredModels: res[STORAGE_KEYS.SETTINGS_DISCOVERED_MODELS] || [],
             braveApiKey: res[STORAGE_KEYS.SETTINGS_BRAVE_KEY] || '',
             autoClassify: res[STORAGE_KEYS.SETTINGS_AUTO_CLASSIFY] !== false,
@@ -328,8 +342,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           console.warn('[AppDirectory] GET_SETTINGS failed:', err);
           safeSendResponse({
             geminiApiKey: '',
-            geminiModel: 'gemini-2.5-flash',
-            geminiFallbackModels: ['gemini-2.5-flash-lite'],
+            geminiModel: DEFAULT_GENERATIVE_MODEL,
+            geminiFallbackModels: [...DEFAULT_FALLBACK_MODELS],
             discoveredModels: [],
             braveApiKey: '',
             autoClassify: true,
@@ -347,7 +361,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           const s = message.settings || {};
           const toSet: Record<string, any> = {
             [STORAGE_KEYS.SETTINGS_GEMINI_KEY]: s.geminiApiKey || '',
-            [STORAGE_KEYS.SETTINGS_GEMINI_MODEL]: s.geminiModel || 'gemini-2.5-flash',
+            [STORAGE_KEYS.SETTINGS_GEMINI_MODEL]: migrateDeprecatedModelId(s.geminiModel),
             [STORAGE_KEYS.SETTINGS_BRAVE_KEY]: s.braveApiKey || '',
             [STORAGE_KEYS.SETTINGS_AUTO_CLASSIFY]: s.autoClassify !== false,
             [STORAGE_KEYS.SETTINGS_USE_DECISION_FAST_PATH]: s.useDecisionFastPath !== false
@@ -775,11 +789,13 @@ async function executeClassificationWorkflow(
   ]);
 
   const geminiApiKey = String(res[STORAGE_KEYS.SETTINGS_GEMINI_KEY] || '').trim();
-  const primaryModel = String(res[STORAGE_KEYS.SETTINGS_GEMINI_MODEL] || 'gemini-2.5-flash').trim();
-  const rawFallbacks = res[STORAGE_KEYS.SETTINGS_GEMINI_FALLBACK_MODELS];
-  const fallbackModels: string[] = Array.isArray(rawFallbacks)
-    ? rawFallbacks
-    : ['gemini-2.5-flash-lite'];
+  const primaryModel = migrateDeprecatedModelId(
+    res[STORAGE_KEYS.SETTINGS_GEMINI_MODEL] as string | undefined
+  );
+  const fallbackModels: string[] = migrateDeprecatedFallbackModels(
+    res[STORAGE_KEYS.SETTINGS_GEMINI_FALLBACK_MODELS],
+    primaryModel
+  );
   const braveApiKey = String(res[STORAGE_KEYS.SETTINGS_BRAVE_KEY] || '').trim();
   const useDecisionFastPath = res[STORAGE_KEYS.SETTINGS_USE_DECISION_FAST_PATH] !== false;
   const rawThreshold = res[STORAGE_KEYS.SETTINGS_DECISION_THRESHOLD];
@@ -835,7 +851,7 @@ async function executeClassificationWorkflow(
   const auditChain: ModelAuditEntry[] = [];
   let decisionHintTags: string[] | undefined;
 
-  // Stage 1: Fast existing-tag scoring & new-tag routing via gemini-decision-1
+  // Stage 1: Fast existing-tag scoring & new-tag routing via gemini-decision-2
   if (useDecisionFastPath && availableCategories.length > 0) {
     const decisionResult = await classifyWithDecisionsApi(
       geminiApiKey,
@@ -898,7 +914,7 @@ async function executeClassificationWorkflow(
     }
   }
   if (modelsToTry.length === 0) {
-    modelsToTry.push('gemini-2.5-flash');
+    modelsToTry.push(DEFAULT_GENERATIVE_MODEL);
   }
 
   let lastError = 'UNKNOWN_ERROR';
@@ -923,10 +939,13 @@ async function executeClassificationWorkflow(
     let fetchError: any = null;
 
     try {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModelName)}:generateContent?key=${encodeURIComponent(geminiApiKey)}`;
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModelName)}:generateContent`;
       response = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': geminiApiKey
+        },
         body: JSON.stringify({
           system_instruction: {
             parts: [{ text: TAXONOMY_SYSTEM_PROMPT }]

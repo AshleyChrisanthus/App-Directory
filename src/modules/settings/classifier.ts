@@ -1,6 +1,11 @@
 import { getSettings } from './manager';
 import { TAXONOMY_SYSTEM_PROMPT, buildTaxonomyUserPrompt } from '../../extension/taxonomy';
-import { classifyWithDecisionsApi, GEMINI_DECISION_MODEL } from '../../extension/decisions';
+import {
+  classifyWithDecisionsApi,
+  GEMINI_DECISION_MODEL,
+  DEFAULT_GENERATIVE_MODEL,
+  migrateDeprecatedModelId
+} from '../../extension/decisions';
 import {
   ExtractedPageContext,
   ClassificationResult,
@@ -88,7 +93,7 @@ export async function classifyBookmarkWithAI(
   const auditChain: ModelAuditEntry[] = [];
   let decisionHintTags: string[] | undefined;
 
-  // Stage 1: Fast existing-tag scoring & new-tag routing via gemini-decision-1
+  // Stage 1: Fast existing-tag scoring & new-tag routing via gemini-decision-2
   if (settings.useDecisionFastPath !== false && availableCategories.length > 0) {
     const decisionResult = await classifyWithDecisionsApi(
       geminiApiKey,
@@ -143,18 +148,20 @@ export async function classifyBookmarkWithAI(
   // Construct ordered list of models to try
   const modelsToTry: string[] = [];
   if (settings.geminiModel && settings.geminiModel.trim()) {
-    modelsToTry.push(settings.geminiModel.trim());
+    modelsToTry.push(migrateDeprecatedModelId(settings.geminiModel));
   }
   if (Array.isArray(settings.geminiFallbackModels)) {
     for (const fm of settings.geminiFallbackModels) {
       const trimmed = (fm || '').trim();
-      if (trimmed && !modelsToTry.includes(trimmed)) {
-        modelsToTry.push(trimmed);
+      if (!trimmed) continue;
+      const migrated = migrateDeprecatedModelId(trimmed);
+      if (!modelsToTry.includes(migrated)) {
+        modelsToTry.push(migrated);
       }
     }
   }
   if (modelsToTry.length === 0) {
-    modelsToTry.push('gemini-2.5-flash');
+    modelsToTry.push(DEFAULT_GENERATIVE_MODEL);
   }
 
   let lastError = 'UNKNOWN_ERROR';
@@ -178,10 +185,13 @@ export async function classifyBookmarkWithAI(
     let fetchError: any = null;
 
     try {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(currentModel)}:generateContent?key=${encodeURIComponent(geminiApiKey)}`;
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(currentModel)}:generateContent`;
       response = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': geminiApiKey
+        },
         body: JSON.stringify({
           system_instruction: {
             parts: [{ text: TAXONOMY_SYSTEM_PROMPT }]

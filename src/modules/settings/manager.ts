@@ -1,4 +1,10 @@
 import { AppGlobalSettings, DEFAULT_GLOBAL_SETTINGS, DEFAULT_KNOWN_MODELS, DiscoveredModel } from './types';
+import {
+  GEMINI_DECISION_MODEL,
+  DEFAULT_GENERATIVE_MODEL,
+  migrateDeprecatedModelId,
+  migrateDeprecatedFallbackModels
+} from '../../extension/decisions';
 import { fetchAvailableModels } from './discovery';
 import { showToast } from '../../utils/dom';
 
@@ -11,13 +17,18 @@ function loadStoredSettings(): AppGlobalSettings {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_GLOBAL_SETTINGS };
     const parsed = JSON.parse(raw);
+    const migratedModel = migrateDeprecatedModelId(parsed.geminiModel);
+    const migratedFallbacks = migrateDeprecatedFallbackModels(parsed.geminiFallbackModels, migratedModel);
+    const hasStaleDefaults =
+      Array.isArray(parsed.discoveredModels) &&
+      parsed.discoveredModels.some((m: any) => m?.name === 'gemini-2.5-flash') &&
+      !parsed.discoveredModels.some((m: any) => m?.name === 'gemini-3.5-flash-lite');
     return {
       ...DEFAULT_GLOBAL_SETTINGS,
       ...parsed,
-      geminiFallbackModels: Array.isArray(parsed.geminiFallbackModels)
-        ? parsed.geminiFallbackModels
-        : [...DEFAULT_GLOBAL_SETTINGS.geminiFallbackModels],
-      discoveredModels: Array.isArray(parsed.discoveredModels) && parsed.discoveredModels.length > 0
+      geminiModel: migratedModel,
+      geminiFallbackModels: migratedFallbacks,
+      discoveredModels: Array.isArray(parsed.discoveredModels) && parsed.discoveredModels.length > 0 && !hasStaleDefaults
         ? parsed.discoveredModels
         : [...DEFAULT_KNOWN_MODELS]
     };
@@ -83,12 +94,16 @@ export function syncSettingsFromExtension(extSettings: Partial<AppGlobalSettings
     next.geminiApiKey = extSettings.geminiApiKey;
     changed = true;
   }
-  if (extSettings.geminiModel && extSettings.geminiModel !== currentSettings.geminiModel) {
-    next.geminiModel = extSettings.geminiModel;
-    changed = true;
+  if (extSettings.geminiModel) {
+    const migratedExtModel = migrateDeprecatedModelId(extSettings.geminiModel);
+    if (migratedExtModel !== currentSettings.geminiModel) {
+      next.geminiModel = migratedExtModel;
+      changed = true;
+    }
   }
   if (Array.isArray(extSettings.geminiFallbackModels)) {
-    next.geminiFallbackModels = extSettings.geminiFallbackModels;
+    const activePrimary = next.geminiModel || currentSettings.geminiModel;
+    next.geminiFallbackModels = migrateDeprecatedFallbackModels(extSettings.geminiFallbackModels, activePrimary);
     changed = true;
   }
   if (Array.isArray(extSettings.discoveredModels) && extSettings.discoveredModels.length > 0) {
@@ -131,14 +146,17 @@ export async function testGeminiConnection(
     return { success: false, message: 'Please enter a Gemini API key first.' };
   }
 
-  const targetModel = model || 'gemini-2.5-flash';
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(key)}`;
+  const targetModel = migrateDeprecatedModelId(model);
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent`;
 
   const pingGenerative = async (): Promise<{ ok: boolean; status: number; err?: string }> => {
     try {
       const res = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': key
+        },
         body: JSON.stringify({
           contents: [{ parts: [{ text: 'Ping test. Reply with OK.' }] }]
         })
@@ -158,7 +176,7 @@ export async function testGeminiConnection(
           'x-goog-api-key': key
         },
         body: JSON.stringify({
-          model: 'gemini-decision-1',
+          model: GEMINI_DECISION_MODEL,
           input: 'Ping test.',
           questions: {
             ping: {
@@ -195,7 +213,8 @@ export async function testGeminiConnection(
       return { success: false, message: 'Rate limit reached (HTTP 429). Please wait a moment.' };
     }
     if (genRes.status === 503) {
-      return { success: false, message: `${targetModel} is temporarily overloaded (HTTP 503). You can switch to gemini-2.5-flash.` };
+      const altModel = targetModel === DEFAULT_GENERATIVE_MODEL ? 'gemini-3.8-flash' : DEFAULT_GENERATIVE_MODEL;
+      return { success: false, message: `${targetModel} is temporarily overloaded (HTTP 503). You can switch to ${altModel}.` };
     }
     if (genRes.status > 0) {
       return { success: false, message: `API Error (HTTP ${genRes.status}).` };
@@ -205,11 +224,11 @@ export async function testGeminiConnection(
 
   if (decRes) {
     if (decRes.ok) {
-      return { success: true, message: `Connected to ${targetModel} and gemini-decision-1 successfully!` };
+      return { success: true, message: `Connected to ${targetModel} and ${GEMINI_DECISION_MODEL} successfully!` };
     }
     return {
       success: false,
-      message: `Connected to ${targetModel}, but ${formatFailure('gemini-decision-1', decRes.status, decRes.err)}.`
+      message: `Connected to ${targetModel}, but ${formatFailure(GEMINI_DECISION_MODEL, decRes.status, decRes.err)}.`
     };
   }
 
@@ -386,7 +405,7 @@ function populateSettingsForm(): void {
 
   if (geminiKeyInput) geminiKeyInput.value = currentSettings.geminiApiKey || '';
   if (geminiModelSelect) {
-    renderModelSelectOptions(geminiModelSelect, currentSettings.geminiModel || 'gemini-2.5-flash');
+    renderModelSelectOptions(geminiModelSelect, currentSettings.geminiModel || DEFAULT_GENERATIVE_MODEL);
   }
   renderFallbackChainList();
 
@@ -551,11 +570,11 @@ export function initSettingsModal(): void {
       const currentList = Array.isArray(currentSettings.geminiFallbackModels)
         ? [...currentSettings.geminiFallbackModels]
         : [];
-      const primary = currentSettings.geminiModel || 'gemini-2.5-flash';
+      const primary = currentSettings.geminiModel || DEFAULT_GENERATIVE_MODEL;
 
       // Pick next model not yet in chain
       const nextCandidate = available.find(m => m.name !== primary && !currentList.includes(m.name));
-      const chosen = nextCandidate ? nextCandidate.name : 'gemini-2.0-flash';
+      const chosen = nextCandidate ? nextCandidate.name : 'gemini-3.8-flash';
 
       currentList.push(chosen);
       currentSettings.geminiFallbackModels = currentList;
@@ -568,7 +587,7 @@ export function initSettingsModal(): void {
     testAiBtn.addEventListener('click', async () => {
       const geminiKey = geminiKeyInput ? geminiKeyInput.value.trim() : '';
       const geminiModelSelect = document.getElementById('settingsGeminiModel') as HTMLSelectElement | null;
-      const model = geminiModelSelect ? geminiModelSelect.value : 'gemini-2.5-flash';
+      const model = geminiModelSelect ? geminiModelSelect.value : DEFAULT_GENERATIVE_MODEL;
       const decisionFastPathCheckbox = document.getElementById('settingsUseDecisionFastPath') as HTMLInputElement | null;
       const checkDecisionsApi = decisionFastPathCheckbox ? decisionFastPathCheckbox.checked : currentSettings.useDecisionFastPath !== false;
 

@@ -1,5 +1,7 @@
+import { DEFAULT_GENERATIVE_MODEL, DEFAULT_FALLBACK_MODELS } from '../../extension/decisions';
+
 export interface DiscoveredModel {
-  name: string; // e.g. 'gemini-2.5-flash'
+  name: string; // e.g. 'gemini-3.5-flash-lite'
   displayName: string;
   description?: string;
   inputTokenLimit?: number;
@@ -8,12 +10,10 @@ export interface DiscoveredModel {
 }
 
 export const DEFAULT_KNOWN_MODELS: DiscoveredModel[] = [
-  { name: 'gemini-2.5-flash', displayName: 'Gemini 2.5 Flash', family: 'flash', description: 'Fast, high-quality multimodal model' },
-  { name: 'gemini-2.5-flash-lite', displayName: 'Gemini 2.5 Flash Lite', family: 'flash-lite', description: 'Ultra-fast with dedicated quota bucket' },
-  { name: 'gemini-2.0-flash', displayName: 'Gemini 2.0 Flash', family: 'flash', description: 'High-throughput standard model' },
-  { name: 'gemini-2.0-flash-lite', displayName: 'Gemini 2.0 Flash Lite', family: 'flash-lite', description: 'Efficient lightweight model' },
-  { name: 'gemini-1.5-flash', displayName: 'Gemini 1.5 Flash', family: 'flash', description: 'Reliable, long context window' },
-  { name: 'gemini-3.8-flash', displayName: 'Gemini 3.8 Flash', family: 'preview', description: 'Next-gen preview model' }
+  { name: 'gemini-3.5-flash-lite', displayName: 'Gemini 3.5 Flash-Lite', family: 'flash-lite', description: 'Fast, cost-effective default fallback model' },
+  { name: 'gemini-3.8-flash', displayName: 'Gemini 3.8 Flash', family: 'flash', description: 'Latest full Flash multimodal model' },
+  { name: 'gemini-3.6-flash', displayName: 'Gemini 3.6 Flash', family: 'flash', description: 'High-quality standard Flash model' },
+  { name: 'gemini-2.5-flash-lite', displayName: 'Gemini 2.5 Flash-Lite', family: 'flash-lite', description: 'Legacy lightweight model (existing 2.5 keys)' }
 ];
 
 export interface AppGlobalSettings {
@@ -34,8 +34,8 @@ export interface AppGlobalSettings {
 
 export const DEFAULT_GLOBAL_SETTINGS: AppGlobalSettings = {
   geminiApiKey: '',
-  geminiModel: 'gemini-2.5-flash',
-  geminiFallbackModels: ['gemini-2.5-flash-lite'],
+  geminiModel: DEFAULT_GENERATIVE_MODEL,
+  geminiFallbackModels: [...DEFAULT_FALLBACK_MODELS],
   discoveredModels: [...DEFAULT_KNOWN_MODELS],
   braveApiKey: '',
   autoClassify: true,

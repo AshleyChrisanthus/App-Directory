@@ -4794,781 +4794,37 @@
     renderModalCollectionPicker();
   }
 
-  // src/modules/settings/types.ts
-  var DEFAULT_KNOWN_MODELS = [
-    { name: "gemini-2.5-flash", displayName: "Gemini 2.5 Flash", family: "flash", description: "Fast, high-quality multimodal model" },
-    { name: "gemini-2.5-flash-lite", displayName: "Gemini 2.5 Flash Lite", family: "flash-lite", description: "Ultra-fast with dedicated quota bucket" },
-    { name: "gemini-2.0-flash", displayName: "Gemini 2.0 Flash", family: "flash", description: "High-throughput standard model" },
-    { name: "gemini-2.0-flash-lite", displayName: "Gemini 2.0 Flash Lite", family: "flash-lite", description: "Efficient lightweight model" },
-    { name: "gemini-1.5-flash", displayName: "Gemini 1.5 Flash", family: "flash", description: "Reliable, long context window" },
-    { name: "gemini-3.8-flash", displayName: "Gemini 3.8 Flash", family: "preview", description: "Next-gen preview model" }
-  ];
-  var DEFAULT_GLOBAL_SETTINGS = {
-    geminiApiKey: "",
-    geminiModel: "gemini-2.5-flash",
-    geminiFallbackModels: ["gemini-2.5-flash-lite"],
-    discoveredModels: [...DEFAULT_KNOWN_MODELS],
-    braveApiKey: "",
-    autoClassify: true,
-    useDecisionFastPath: true,
-    decisionConfidenceThreshold: 0.75,
-    openInNewTab: true,
-    defaultSort: "dateAdded-desc"
-  };
-
-  // src/modules/settings/discovery.ts
-  function getCleanModelName(rawName) {
-    if (!rawName) return "";
-    return rawName.startsWith("models/") ? rawName.slice("models/".length) : rawName;
-  }
-  function categorizeModelFamily(cleanName) {
-    const lower = cleanName.toLowerCase();
-    if (lower.includes("flash-lite") || lower.includes("-8b")) {
-      return "flash-lite";
-    }
-    if (lower.includes("preview") || lower.includes("exp") || lower.includes("3.8")) {
-      return "preview";
-    }
-    if (lower.includes("flash")) {
-      return "flash";
-    }
-    if (lower.includes("pro")) {
-      return "pro";
-    }
-    return "other";
-  }
-  function formatModelDisplayName(cleanName, officialDisplayName) {
-    if (officialDisplayName && officialDisplayName.trim()) {
-      return officialDisplayName.trim();
-    }
-    return cleanName.replace(/^gemini-/i, "Gemini ").replace(/-/g, " ").replace(/\b\w/g, (l) => l.toUpperCase());
-  }
-  async function fetchAvailableModels(apiKey) {
-    const key = apiKey.trim();
-    if (!key) {
-      return {
-        success: false,
-        models: [...DEFAULT_KNOWN_MODELS],
-        error: "Please enter a Gemini API key first."
-      };
-    }
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`;
-    try {
-      const res = await fetch(endpoint, {
-        method: "GET",
-        headers: { "Accept": "application/json" }
-      });
-      if (!res.ok) {
-        if (res.status === 400 || res.status === 403) {
-          return {
-            success: false,
-            models: [...DEFAULT_KNOWN_MODELS],
-            error: `Invalid API key (HTTP ${res.status}). Check your Google AI Studio key.`
-          };
-        }
-        return {
-          success: false,
-          models: [...DEFAULT_KNOWN_MODELS],
-          error: `Failed to fetch models (HTTP ${res.status}).`
-        };
-      }
-      const data = await res.json();
-      const rawList = Array.isArray(data.models) ? data.models : [];
-      const discovered = [];
-      for (const m of rawList) {
-        if (!m || !m.name) continue;
-        const methods = Array.isArray(m.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
-        if (!methods.includes("generateContent")) continue;
-        const cleanName = getCleanModelName(m.name);
-        if (!cleanName.toLowerCase().startsWith("gemini")) continue;
-        discovered.push({
-          name: cleanName,
-          displayName: formatModelDisplayName(cleanName, m.displayName),
-          description: m.description || "",
-          inputTokenLimit: typeof m.inputTokenLimit === "number" ? m.inputTokenLimit : void 0,
-          outputTokenLimit: typeof m.outputTokenLimit === "number" ? m.outputTokenLimit : void 0,
-          family: categorizeModelFamily(cleanName)
-        });
-      }
-      const familyWeight = {
-        "flash": 1,
-        "flash-lite": 2,
-        "preview": 3,
-        "pro": 4,
-        "other": 5
-      };
-      discovered.sort((a, b) => {
-        const wA = familyWeight[a.family || "other"];
-        const wB = familyWeight[b.family || "other"];
-        if (wA !== wB) return wA - wB;
-        return a.displayName.localeCompare(b.displayName);
-      });
-      if (discovered.length === 0) {
-        return {
-          success: true,
-          models: [...DEFAULT_KNOWN_MODELS]
-        };
-      }
-      return {
-        success: true,
-        models: discovered
-      };
-    } catch (err) {
-      return {
-        success: false,
-        models: [...DEFAULT_KNOWN_MODELS],
-        error: err?.message || "Network error fetching models from Gemini API."
-      };
-    }
-  }
-
-  // src/modules/settings/manager.ts
-  var SETTINGS_STORAGE_KEY = "appDirectory_global_settings";
-  var currentSettings = loadStoredSettings();
-  function loadStoredSettings() {
-    try {
-      const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
-      if (!raw) return { ...DEFAULT_GLOBAL_SETTINGS };
-      const parsed = JSON.parse(raw);
-      return {
-        ...DEFAULT_GLOBAL_SETTINGS,
-        ...parsed,
-        geminiFallbackModels: Array.isArray(parsed.geminiFallbackModels) ? parsed.geminiFallbackModels : [...DEFAULT_GLOBAL_SETTINGS.geminiFallbackModels],
-        discoveredModels: Array.isArray(parsed.discoveredModels) && parsed.discoveredModels.length > 0 ? parsed.discoveredModels : [...DEFAULT_KNOWN_MODELS]
-      };
-    } catch (err) {
-      console.warn("[Settings] Failed to parse stored settings:", err);
-      return { ...DEFAULT_GLOBAL_SETTINGS };
-    }
-  }
-  function getSettings() {
-    return { ...currentSettings };
-  }
-  function updateSettings(partial) {
-    currentSettings = {
-      ...currentSettings,
-      ...partial
-    };
-    try {
-      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(currentSettings));
-    } catch (err) {
-      console.error("[Settings] Failed to save settings to localStorage:", err);
-    }
-    broadcastSettingsToExtension(currentSettings);
-    return { ...currentSettings };
-  }
-  function broadcastSettingsToExtension(settings) {
-    if (typeof window !== "undefined" && typeof window.postMessage === "function") {
-      window.postMessage({
-        type: "APP_DIRECTORY_SAVE_SETTINGS",
-        settings: {
-          geminiApiKey: settings.geminiApiKey,
-          geminiModel: settings.geminiModel,
-          geminiFallbackModels: settings.geminiFallbackModels,
-          discoveredModels: settings.discoveredModels,
-          braveApiKey: settings.braveApiKey,
-          autoClassify: settings.autoClassify,
-          useDecisionFastPath: settings.useDecisionFastPath,
-          decisionConfidenceThreshold: settings.decisionConfidenceThreshold
-        }
-      }, "*");
-    }
-  }
-  function requestExtensionSettings() {
-    if (typeof window !== "undefined" && typeof window.postMessage === "function") {
-      window.postMessage({
-        type: "APP_DIRECTORY_REQUEST_SETTINGS"
-      }, "*");
-    }
-  }
-  function syncSettingsFromExtension(extSettings) {
-    if (!extSettings || typeof extSettings !== "object") return;
-    let changed = false;
-    const next = {};
-    if (extSettings.geminiApiKey !== void 0 && extSettings.geminiApiKey !== currentSettings.geminiApiKey) {
-      next.geminiApiKey = extSettings.geminiApiKey;
-      changed = true;
-    }
-    if (extSettings.geminiModel && extSettings.geminiModel !== currentSettings.geminiModel) {
-      next.geminiModel = extSettings.geminiModel;
-      changed = true;
-    }
-    if (Array.isArray(extSettings.geminiFallbackModels)) {
-      next.geminiFallbackModels = extSettings.geminiFallbackModels;
-      changed = true;
-    }
-    if (Array.isArray(extSettings.discoveredModels) && extSettings.discoveredModels.length > 0) {
-      next.discoveredModels = extSettings.discoveredModels;
-      changed = true;
-    }
-    if (extSettings.braveApiKey !== void 0 && extSettings.braveApiKey !== currentSettings.braveApiKey) {
-      next.braveApiKey = extSettings.braveApiKey;
-      changed = true;
-    }
-    if (extSettings.autoClassify !== void 0 && extSettings.autoClassify !== currentSettings.autoClassify) {
-      next.autoClassify = extSettings.autoClassify;
-      changed = true;
-    }
-    if (extSettings.useDecisionFastPath !== void 0 && extSettings.useDecisionFastPath !== currentSettings.useDecisionFastPath) {
-      next.useDecisionFastPath = extSettings.useDecisionFastPath;
-      changed = true;
-    }
-    if (typeof extSettings.decisionConfidenceThreshold === "number" && extSettings.decisionConfidenceThreshold !== currentSettings.decisionConfidenceThreshold) {
-      next.decisionConfidenceThreshold = extSettings.decisionConfidenceThreshold;
-      changed = true;
-    }
-    if (changed) {
-      currentSettings = { ...currentSettings, ...next };
-      try {
-        localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(currentSettings));
-      } catch (_) {
-      }
-      populateSettingsForm();
-    }
-  }
-  async function testGeminiConnection(apiKey, model, checkDecisionsApi = false) {
-    const key = apiKey.trim();
-    if (!key) {
-      return { success: false, message: "Please enter a Gemini API key first." };
-    }
-    const targetModel = model || "gemini-2.5-flash";
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(key)}`;
-    const pingGenerative = async () => {
-      try {
-        const res = await fetch(endpoint, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: "Ping test. Reply with OK." }] }]
-          })
-        });
-        return { ok: res.ok, status: res.status };
-      } catch (err) {
-        return { ok: false, status: 0, err: err?.message || "Network error" };
-      }
-    };
-    const pingDecisions = async () => {
-      try {
-        const res = await fetch("https://generativelanguage.googleapis.com/v1beta/decisions", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-goog-api-key": key
-          },
-          body: JSON.stringify({
-            model: "gemini-decision-1",
-            input: "Ping test.",
-            questions: {
-              ping: {
-                type: "noul",
-                instructions: "Is this a ping test?"
-              }
-            }
-          })
-        });
-        return { ok: res.ok, status: res.status };
-      } catch (err) {
-        return { ok: false, status: 0, err: err?.message || "Network error" };
-      }
-    };
-    const formatFailure = (label, status, err) => {
-      if (status === 400 || status === 403) return `${label}: Invalid API key (HTTP ${status})`;
-      if (status === 429) return `${label}: Rate limit reached (HTTP 429)`;
-      if (status === 503) return `${label}: Temporarily overloaded (HTTP 503)`;
-      if (status > 0) return `${label}: HTTP ${status}`;
-      return `${label}: ${err || "Network error"}`;
-    };
-    const [genRes, decRes] = await Promise.all([
-      pingGenerative(),
-      checkDecisionsApi ? pingDecisions() : Promise.resolve(null)
-    ]);
-    if (!genRes.ok) {
-      if (genRes.status === 400 || genRes.status === 403) {
-        return { success: false, message: `Invalid API key (HTTP ${genRes.status}). Check your Google AI Studio key.` };
-      }
-      if (genRes.status === 429) {
-        return { success: false, message: "Rate limit reached (HTTP 429). Please wait a moment." };
-      }
-      if (genRes.status === 503) {
-        return { success: false, message: `${targetModel} is temporarily overloaded (HTTP 503). You can switch to gemini-2.5-flash.` };
-      }
-      if (genRes.status > 0) {
-        return { success: false, message: `API Error (HTTP ${genRes.status}).` };
-      }
-      return { success: false, message: genRes.err || "Network error connecting to Gemini API." };
-    }
-    if (decRes) {
-      if (decRes.ok) {
-        return { success: true, message: `Connected to ${targetModel} and gemini-decision-1 successfully!` };
-      }
-      return {
-        success: false,
-        message: `Connected to ${targetModel}, but ${formatFailure("gemini-decision-1", decRes.status, decRes.err)}.`
-      };
-    }
-    return { success: true, message: `Connected to ${targetModel} successfully!` };
-  }
-  function openSettingsModal(defaultTab = "ai") {
-    const backdrop = document.getElementById("settingsModalBackdrop");
-    if (!backdrop) return;
-    populateSettingsForm();
-    switchSettingsTab(defaultTab);
-    backdrop.classList.add("active");
-    backdrop.style.display = "flex";
-    document.body.style.overflow = "hidden";
-    const testStatus = document.getElementById("settingsTestAiStatus");
-    if (testStatus) {
-      testStatus.style.display = "none";
-      testStatus.textContent = "";
-    }
-  }
-  function closeSettingsModal() {
-    const backdrop = document.getElementById("settingsModalBackdrop");
-    if (!backdrop) return;
-    backdrop.classList.remove("active");
-    backdrop.style.display = "";
-    document.body.style.overflow = "";
-  }
-  function switchSettingsTab(tabName) {
-    const tabsNav = document.getElementById("settingsTabsNav");
-    if (!tabsNav) return;
-    const buttons = tabsNav.querySelectorAll(".settings-tab-btn");
-    buttons.forEach((btn) => {
-      const target = btn.getAttribute("data-tab");
-      btn.classList.toggle("active", target === tabName);
-    });
-    const panes = document.querySelectorAll(".settings-tab-pane");
-    panes.forEach((pane) => {
-      const id = pane.id;
-      pane.classList.toggle("active", id === `settingsTabPane_${tabName}` || id === `${tabName}Tab`);
-    });
-  }
-  function getAvailableModelsList() {
-    if (Array.isArray(currentSettings.discoveredModels) && currentSettings.discoveredModels.length > 0) {
-      return currentSettings.discoveredModels;
-    }
-    return [...DEFAULT_KNOWN_MODELS];
-  }
-  function renderModelSelectOptions(selectEl, selectedValue) {
-    const models = getAvailableModelsList();
-    selectEl.innerHTML = "";
-    const groups = {
-      "flash": [],
-      "flash-lite": [],
-      "preview": [],
-      "pro": [],
-      "other": []
-    };
-    for (const m of models) {
-      const fam = m.family || "other";
-      if (groups[fam]) groups[fam].push(m);
-      else groups.other.push(m);
-    }
-    const groupLabels = {
-      "flash": "\u26A1 Flash Models (Fast, High Quality)",
-      "flash-lite": "\u{1FAB6} Flash-Lite Models (Ultra Fast, High Quota)",
-      "preview": "\u{1F9EA} Preview & Experimental Models",
-      "pro": "\u{1F9E0} Pro Models (Deep Reasoning)",
-      "other": "\u{1F4E6} Other Gemini Models"
-    };
-    for (const [key, list] of Object.entries(groups)) {
-      if (list.length === 0) continue;
-      const optGroup = document.createElement("optgroup");
-      optGroup.label = groupLabels[key] || key;
-      for (const m of list) {
-        const opt = document.createElement("option");
-        opt.value = m.name;
-        opt.textContent = `${m.displayName} (${m.name})`;
-        if (m.name === selectedValue) {
-          opt.selected = true;
-        }
-        optGroup.appendChild(opt);
-      }
-      selectEl.appendChild(optGroup);
-    }
-    if (selectedValue && !models.some((m) => m.name === selectedValue)) {
-      const customOpt = document.createElement("option");
-      customOpt.value = selectedValue;
-      customOpt.textContent = `${selectedValue} (Custom)`;
-      customOpt.selected = true;
-      selectEl.appendChild(customOpt);
-    }
-  }
-  function renderFallbackChainList() {
-    const container = document.getElementById("settingsFallbackChainList");
-    if (!container) return;
-    container.innerHTML = "";
-    const fallbackList = Array.isArray(currentSettings.geminiFallbackModels) ? currentSettings.geminiFallbackModels : [];
-    if (fallbackList.length === 0) {
-      const emptyMsg = document.createElement("div");
-      emptyMsg.className = "fallback-empty-hint";
-      emptyMsg.textContent = "No fallback models configured. Add one below to automatically recover if primary hits 429/503.";
-      container.appendChild(emptyMsg);
-      return;
-    }
-    fallbackList.forEach((fbModel, idx) => {
-      const row = document.createElement("div");
-      row.className = "settings-fallback-row";
-      row.dataset.index = String(idx);
-      const badge = document.createElement("span");
-      badge.className = "fallback-badge-pill";
-      badge.textContent = `Fallback ${idx + 1}`;
-      const select = document.createElement("select");
-      select.className = "form-select settings-fallback-item-select";
-      renderModelSelectOptions(select, fbModel);
-      select.addEventListener("change", () => {
-        fallbackList[idx] = select.value;
-        currentSettings.geminiFallbackModels = [...fallbackList];
-      });
-      const removeBtn = document.createElement("button");
-      removeBtn.type = "button";
-      removeBtn.className = "btn btn-ghost btn-xs remove-fallback-btn";
-      removeBtn.title = "Remove this fallback model";
-      removeBtn.innerHTML = "\u2715";
-      removeBtn.addEventListener("click", () => {
-        fallbackList.splice(idx, 1);
-        currentSettings.geminiFallbackModels = [...fallbackList];
-        renderFallbackChainList();
-      });
-      row.appendChild(badge);
-      row.appendChild(select);
-      row.appendChild(removeBtn);
-      container.appendChild(row);
-    });
-  }
-  function populateSettingsForm() {
-    const geminiKeyInput = document.getElementById("settingsGeminiKey");
-    const geminiModelSelect = document.getElementById("settingsGeminiModel");
-    const braveKeyInput = document.getElementById("settingsBraveKey");
-    const autoClassifyCheckbox = document.getElementById("settingsAutoClassify");
-    const useDecisionFastPathCheckbox = document.getElementById("settingsUseDecisionFastPath");
-    const openInNewTabCheckbox = document.getElementById("settingsOpenInNewTab");
-    const defaultSortSelect = document.getElementById("settingsDefaultSort");
-    if (geminiKeyInput) geminiKeyInput.value = currentSettings.geminiApiKey || "";
-    if (geminiModelSelect) {
-      renderModelSelectOptions(geminiModelSelect, currentSettings.geminiModel || "gemini-2.5-flash");
-    }
-    renderFallbackChainList();
-    if (braveKeyInput) braveKeyInput.value = currentSettings.braveApiKey || "";
-    if (autoClassifyCheckbox) autoClassifyCheckbox.checked = currentSettings.autoClassify !== false;
-    if (useDecisionFastPathCheckbox) useDecisionFastPathCheckbox.checked = currentSettings.useDecisionFastPath !== false;
-    if (openInNewTabCheckbox) openInNewTabCheckbox.checked = currentSettings.openInNewTab !== false;
-    if (defaultSortSelect) defaultSortSelect.value = currentSettings.defaultSort || "dateAdded-desc";
-  }
-  function readFormSettings() {
-    const geminiKeyInput = document.getElementById("settingsGeminiKey");
-    const geminiModelSelect = document.getElementById("settingsGeminiModel");
-    const braveKeyInput = document.getElementById("settingsBraveKey");
-    const autoClassifyCheckbox = document.getElementById("settingsAutoClassify");
-    const useDecisionFastPathCheckbox = document.getElementById("settingsUseDecisionFastPath");
-    const openInNewTabCheckbox = document.getElementById("settingsOpenInNewTab");
-    const defaultSortSelect = document.getElementById("settingsDefaultSort");
-    const fallbackSelects = document.querySelectorAll(".settings-fallback-item-select");
-    const fallbackModels = [];
-    fallbackSelects.forEach((sel) => {
-      const val = sel.value.trim();
-      if (val && !fallbackModels.includes(val)) {
-        fallbackModels.push(val);
-      }
-    });
-    return {
-      geminiApiKey: geminiKeyInput ? geminiKeyInput.value.trim() : currentSettings.geminiApiKey,
-      geminiModel: geminiModelSelect ? geminiModelSelect.value : currentSettings.geminiModel,
-      geminiFallbackModels: fallbackModels.length > 0 ? fallbackModels : currentSettings.geminiFallbackModels,
-      discoveredModels: currentSettings.discoveredModels || [...DEFAULT_KNOWN_MODELS],
-      braveApiKey: braveKeyInput ? braveKeyInput.value.trim() : currentSettings.braveApiKey,
-      autoClassify: autoClassifyCheckbox ? autoClassifyCheckbox.checked : currentSettings.autoClassify,
-      useDecisionFastPath: useDecisionFastPathCheckbox ? useDecisionFastPathCheckbox.checked : currentSettings.useDecisionFastPath,
-      decisionConfidenceThreshold: currentSettings.decisionConfidenceThreshold ?? DEFAULT_GLOBAL_SETTINGS.decisionConfidenceThreshold,
-      openInNewTab: openInNewTabCheckbox ? openInNewTabCheckbox.checked : currentSettings.openInNewTab,
-      defaultSort: defaultSortSelect ? defaultSortSelect.value : currentSettings.defaultSort
-    };
-  }
-  var isSettingsModalInitialized = false;
-  function initSettingsModal() {
-    if (isSettingsModalInitialized) return;
-    isSettingsModalInitialized = true;
-    const settingsBtn2 = document.getElementById("settingsBtn");
-    const backdrop = document.getElementById("settingsModalBackdrop");
-    const closeBtn = document.getElementById("settingsModalCloseBtn");
-    const cancelBtn2 = document.getElementById("settingsModalCancelBtn");
-    const saveBtn = document.getElementById("saveSettingsBtn");
-    const resetBtn = document.getElementById("resetSettingsBtn");
-    const testAiBtn = document.getElementById("settingsTestAiBtn");
-    const testStatus = document.getElementById("settingsTestAiStatus");
-    const discoverBtn = document.getElementById("settingsDiscoverModelsBtn");
-    const discoverStatus = document.getElementById("settingsDiscoverStatus");
-    const addFallbackBtn = document.getElementById("settingsAddFallbackBtn");
-    const geminiToggle = document.getElementById("settingsGeminiKeyToggle");
-    const braveToggle = document.getElementById("settingsBraveKeyToggle");
-    const geminiKeyInput = document.getElementById("settingsGeminiKey");
-    const braveKeyInput = document.getElementById("settingsBraveKey");
-    if (settingsBtn2) {
-      settingsBtn2.addEventListener("click", () => openSettingsModal("ai"));
-    }
-    if (closeBtn) closeBtn.addEventListener("click", closeSettingsModal);
-    if (cancelBtn2) cancelBtn2.addEventListener("click", closeSettingsModal);
-    if (backdrop) {
-      backdrop.addEventListener("click", (e) => {
-        if (e.target === backdrop) closeSettingsModal();
-      });
-    }
-    const tabsNav = document.getElementById("settingsTabsNav");
-    if (tabsNav) {
-      tabsNav.addEventListener("click", (e) => {
-        const btn = e.target.closest(".settings-tab-btn");
-        if (btn) {
-          const tab = btn.getAttribute("data-tab");
-          if (tab) switchSettingsTab(tab);
-        }
-      });
-    }
-    if (geminiToggle && geminiKeyInput) {
-      geminiToggle.addEventListener("click", () => {
-        const isPassword = geminiKeyInput.type === "password";
-        geminiKeyInput.type = isPassword ? "text" : "password";
-        geminiToggle.textContent = isPassword ? "\u{1F648}" : "\u{1F441}\uFE0F";
-      });
-    }
-    if (braveToggle && braveKeyInput) {
-      braveToggle.addEventListener("click", () => {
-        const isPassword = braveKeyInput.type === "password";
-        braveKeyInput.type = isPassword ? "text" : "password";
-        braveToggle.textContent = isPassword ? "\u{1F648}" : "\u{1F441}\uFE0F";
-      });
-    }
-    if (discoverBtn) {
-      discoverBtn.addEventListener("click", async () => {
-        const key = geminiKeyInput ? geminiKeyInput.value.trim() : currentSettings.geminiApiKey;
-        if (!key) {
-          if (discoverStatus) {
-            discoverStatus.style.display = "inline-flex";
-            discoverStatus.className = "settings-status-badge error";
-            discoverStatus.textContent = "Please enter a Gemini API key first.";
-          }
-          return;
-        }
-        if (discoverStatus) {
-          discoverStatus.style.display = "inline-flex";
-          discoverStatus.className = "settings-status-badge loading";
-          discoverStatus.textContent = "Fetching models from Gemini API\u2026";
-        }
-        discoverBtn.setAttribute("disabled", "true");
-        const result = await fetchAvailableModels(key);
-        discoverBtn.removeAttribute("disabled");
-        if (result.success && result.models.length > 0) {
-          currentSettings.discoveredModels = result.models;
-          updateSettings({ discoveredModels: result.models });
-          const modelSelect = document.getElementById("settingsGeminiModel");
-          if (modelSelect) {
-            renderModelSelectOptions(modelSelect, currentSettings.geminiModel);
-          }
-          renderFallbackChainList();
-          if (discoverStatus) {
-            discoverStatus.style.display = "inline-flex";
-            discoverStatus.className = "settings-status-badge success";
-            discoverStatus.textContent = `\u2713 Discovered ${result.models.length} models for your key`;
-          }
-        } else {
-          if (discoverStatus) {
-            discoverStatus.style.display = "inline-flex";
-            discoverStatus.className = "settings-status-badge error";
-            discoverStatus.textContent = result.error || "Failed to fetch models.";
-          }
-        }
-      });
-    }
-    if (addFallbackBtn) {
-      addFallbackBtn.addEventListener("click", () => {
-        const available = getAvailableModelsList();
-        const currentList = Array.isArray(currentSettings.geminiFallbackModels) ? [...currentSettings.geminiFallbackModels] : [];
-        const primary = currentSettings.geminiModel || "gemini-2.5-flash";
-        const nextCandidate = available.find((m) => m.name !== primary && !currentList.includes(m.name));
-        const chosen = nextCandidate ? nextCandidate.name : "gemini-2.0-flash";
-        currentList.push(chosen);
-        currentSettings.geminiFallbackModels = currentList;
-        renderFallbackChainList();
-      });
-    }
-    if (testAiBtn) {
-      testAiBtn.addEventListener("click", async () => {
-        const geminiKey = geminiKeyInput ? geminiKeyInput.value.trim() : "";
-        const geminiModelSelect = document.getElementById("settingsGeminiModel");
-        const model = geminiModelSelect ? geminiModelSelect.value : "gemini-2.5-flash";
-        const decisionFastPathCheckbox = document.getElementById("settingsUseDecisionFastPath");
-        const checkDecisionsApi = decisionFastPathCheckbox ? decisionFastPathCheckbox.checked : currentSettings.useDecisionFastPath !== false;
-        if (!geminiKey) {
-          if (testStatus) {
-            testStatus.style.display = "inline-flex";
-            testStatus.className = "settings-status-badge error";
-            testStatus.textContent = "Please enter a Gemini API key.";
-          }
-          return;
-        }
-        if (testStatus) {
-          testStatus.style.display = "inline-flex";
-          testStatus.className = "settings-status-badge loading";
-          testStatus.textContent = "Testing connection\u2026";
-        }
-        testAiBtn.setAttribute("disabled", "true");
-        const result = await testGeminiConnection(geminiKey, model, checkDecisionsApi);
-        testAiBtn.removeAttribute("disabled");
-        if (testStatus) {
-          testStatus.style.display = "inline-flex";
-          testStatus.className = `settings-status-badge ${result.success ? "success" : "error"}`;
-          testStatus.textContent = result.message;
-        }
-      });
-    }
-    if (saveBtn) {
-      saveBtn.addEventListener("click", () => {
-        const updated = readFormSettings();
-        updateSettings(updated);
-        closeSettingsModal();
-        showToast("Settings saved successfully");
-      });
-    }
-    if (resetBtn) {
-      resetBtn.addEventListener("click", () => {
-        if (confirm("Reset all settings to default values?")) {
-          updateSettings(DEFAULT_GLOBAL_SETTINGS);
-          populateSettingsForm();
-          showToast("Settings reset to defaults");
-        }
-      });
-    }
-    setTimeout(requestExtensionSettings, 300);
-  }
-
-  // src/extension/taxonomy.ts
-  var TAXONOMY_SYSTEM_PROMPT = `# AI Website Taxonomy Classifier
-
-You are an expert taxonomy classification engine for "App Directory", a directory of web applications, AI tools, developer tools, and digital platforms.
-
-## Core Purpose
-Classify websites and products into a consistent taxonomy. A site can and should have multiple tags when each tag adds distinct, meaningful value.
-
-## Fundamental Principles
-1. PREFER EXISTING DIRECTORY TAGS: Always prioritize the user's existing taxonomy categories provided in the prompt.
-2. SUBSTANTIAL CAPABILITY ONLY: A feature must be a core, first-class capability to warrant a tag. Do not tag broad business or creative platforms with every minor embedded AI feature.
-3. SPECIFICITY OVER GENERALITY: Prefer the most specific category (e.g. \`Coding Agents\`) over broad generic labels (e.g. generic \`Developer Tools\` or redundant \`AI Coding\`).
-4. NEW-TAG DISCIPLINE: Only propose a new tag if:
-   - No existing directory tag accurately captures the product's primary category.
-   - It represents a distinct, reusable category (not a one-off feature or trademark).
-   - It is not a synonym or minor rephrasing of an existing tag.
-   - If a new tag is proposed, limit to at most 1 high-confidence new tag.
-
-## Critical Category Distinctions
-- **Agents vs Multi-Agent Systems**:
-  - \`Agents\`: Autonomous systems that take actions or use tools rather than just conversational chat.
-  - \`Multi-Agent Systems\`: Systems where multiple agents actively collaborate or orchestrate as a core product feature (e.g., CrewAI, AutoGen). Do NOT tag just because an app has multiple different assistant bots.
-- **AI Models Aggregator vs Coding Agents Aggregator**:
-  - \`AI Models Aggregator\`: Discovery, routing, access, or benchmarking across multiple LLM models/providers (e.g., OpenRouter, Artificial Analysis, Poe).
-  - \`Coding Agents Aggregator\`: Platforms that specifically aggregate/provide multiple coding-agent experiences (e.g., T3 Code, Kilo, Cline).
-- **AI Agent Development vs Agents**:
-  - \`AI Agent Development\`: Frameworks/SDKs/platforms for building and deploying agents (e.g., LangChain, LiveKit).
-- **Voice AI vs AI Voice**:
-  - \`Voice AI\`: Conversational, real-time voice agents and voice-to-voice interaction (e.g., Retell AI, Vapi).
-  - \`AI Voice\`: Voice generation, voice cloning, or voiceover speech synthesis (e.g., ElevenLabs).
-- **Local AI**:
-  - Requires meaningful, first-class on-device or local model inference (e.g., Ollama, LM Studio, Jan, LocalAI), not merely an open-source codebase.
-- **AI Computer Use**:
-  - Agents that operate a computer GUI, browser, or desktop applications (click, type, navigate).
-- **AI Code Review**:
-  - AI specifically analyzing PRs/code for security, bugs, or standards (e.g., Greptile, CodeRabbit). Distinct from autonomous coding agents.
-- **AI App Builder vs AI Website Builder**:
-  - \`AI App Builder\`: Prompt-to-full-stack-application builders (e.g., Bolt.new, Lovable, v0).
-  - \`AI Website Builder\`: Website generation platforms (e.g., Framer AI, Relume).
-- **CI/CD**:
-  - First-class continuous integration and delivery pipelines (e.g., GitHub Actions, Blacksmith, CircleCI). Do not tag merely because a platform has a deploy button.
-- **Containerization**:
-  - Container runtimes, images, and tooling (e.g., Docker). Not primarily CI/CD.
-- **AI Model Evaluation**:
-  - Benchmarks, leaderboards, model comparison, human eval (e.g., LMSYS Chatbot Arena, Artificial Analysis, BenchmarkList).
-- **AI Tracking vs AI Timeline vs AI News**:
-  - \`AI Tracking\`: Ongoing industry/model release monitoring.
-  - \`AI Timeline\`: Chronological history/reference.
-  - \`AI News\`: News publication / articles.
-- **AI Tools Directory**:
-  - Directories specifically for finding AI tools and software (e.g., There's An AI For That).
-- **AI Workflow Automation**:
-  - Node/pipeline based automation (e.g., n8n, Make, Flowise, Dify).
-
-## Output Format
-You MUST output strictly a valid JSON object matching this schema with no markdown code blocks outside:
-{
-  "recommendedTags": ["Tag 1", "Tag 2"],
-  "newTags": ["Any tag from recommendedTags that is not in the Available Categories list"],
-  "reasoning": "Brief 1-2 sentence explanation of why these tags apply."
-}
-`;
-  function buildTaxonomyUserPrompt(context, availableCategories, searchSnippets, decisionHintTags) {
-    const existingList = availableCategories.length > 0 ? availableCategories.join(", ") : "None yet";
-    let prompt = `Classify this website based on the taxonomy guidelines.
-
-`;
-    prompt += `### Target Website Information:
-`;
-    prompt += `- URL: ${context.url}
-`;
-    prompt += `- Title: ${context.title}
-`;
-    if (context.description) {
-      prompt += `- Meta Description: ${context.description}
-`;
-    }
-    if (context.headings.length > 0) {
-      prompt += `- Main Headings: ${context.headings.slice(0, 6).join(" | ")}
-`;
-    }
-    if (context.schemaTypes.length > 0) {
-      prompt += `- Schema.org Types: ${context.schemaTypes.join(", ")}
-`;
-    }
-    if (context.heroText) {
-      prompt += `- Hero Tagline/Text: ${context.heroText}
-`;
-    }
-    if (context.bodySummary) {
-      prompt += `- Page Content Snippet: ${context.bodySummary.slice(0, 1800)}
-`;
-    }
-    if (searchSnippets && searchSnippets.length > 0) {
-      prompt += `
-### External Web Search Context (Brave Search Grounding):
-`;
-      searchSnippets.forEach((s, idx) => {
-        prompt += `[Result ${idx + 1}] ${s}
-`;
-      });
-    }
-    prompt += `
-### Available Categories in User's App Directory:
-`;
-    prompt += `[ ${existingList} ]
-
-`;
-    if (decisionHintTags && decisionHintTags.length > 0) {
-      prompt += `### Pre-matched Existing Tags (from fast classifier):
-`;
-      prompt += `[ ${decisionHintTags.join(", ")} ]
-`;
-      prompt += `Keep any of these that fit, and focus on whether a genuinely distinct new tag is needed.
-
-`;
-    }
-    prompt += `### Instructions:
-1. Select 1 to 5 of the most fitting tags. Prioritize the Available Categories list above whenever they fit.
-2. If none of the available categories fit well, or if a crucial distinct category is missing, you MUST suggest 1-2 new appropriate tags (e.g., "Internet History", "Digital Archive", "AI History", etc.).
-3. Put ALL recommended tags (both existing and newly created) inside "recommendedTags" so they are applied to the bookmark.
-4. If any tags in "recommendedTags" are NOT in the Available Categories list, list them in "newTags".
-5. In "reasoning", provide a concise 1-2 sentence rationale explaining your choices.
-6. Respond ONLY with the requested JSON object.`;
-    return prompt;
-  }
-
   // src/extension/decisions.ts
-  var GEMINI_DECISION_MODEL = "gemini-decision-1";
+  var GEMINI_DECISION_MODEL = "gemini-decision-2";
+  var DEFAULT_GENERATIVE_MODEL = "gemini-3.5-flash-lite";
+  var DEFAULT_FALLBACK_MODELS = ["gemini-3.8-flash"];
+  var DEPRECATED_MODEL_IDS = /* @__PURE__ */ new Set(["gemini-2.5-flash"]);
+  function migrateDeprecatedModelId(model) {
+    const trimmed = typeof model === "string" ? model.trim() : "";
+    if (!trimmed) return DEFAULT_GENERATIVE_MODEL;
+    const clean = trimmed.replace(/^models\//, "");
+    if (DEPRECATED_MODEL_IDS.has(clean)) {
+      return DEFAULT_GENERATIVE_MODEL;
+    }
+    return trimmed;
+  }
+  function migrateDeprecatedFallbackModels(models, primaryModel) {
+    if (!Array.isArray(models)) {
+      return [...DEFAULT_FALLBACK_MODELS];
+    }
+    const normalizedPrimary = primaryModel ? migrateDeprecatedModelId(primaryModel).replace(/^models\//, "") : "";
+    const result = [];
+    for (const item of models) {
+      if (typeof item !== "string" || !item.trim()) continue;
+      const migrated = migrateDeprecatedModelId(item);
+      const cleanMigrated = migrated.replace(/^models\//, "");
+      if (normalizedPrimary && cleanMigrated === normalizedPrimary) continue;
+      if (!result.includes(migrated)) {
+        result.push(migrated);
+      }
+    }
+    return result;
+  }
   var DECISIONS_API_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/decisions";
   var MAX_DECISION_QUESTIONS = 1e3;
   var MAX_RECOMMENDED_TAGS = 5;
@@ -5751,6 +5007,792 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
     }
   }
 
+  // src/modules/settings/types.ts
+  var DEFAULT_KNOWN_MODELS = [
+    { name: "gemini-3.5-flash-lite", displayName: "Gemini 3.5 Flash-Lite", family: "flash-lite", description: "Fast, cost-effective default fallback model" },
+    { name: "gemini-3.8-flash", displayName: "Gemini 3.8 Flash", family: "flash", description: "Latest full Flash multimodal model" },
+    { name: "gemini-3.6-flash", displayName: "Gemini 3.6 Flash", family: "flash", description: "High-quality standard Flash model" },
+    { name: "gemini-2.5-flash-lite", displayName: "Gemini 2.5 Flash-Lite", family: "flash-lite", description: "Legacy lightweight model (existing 2.5 keys)" }
+  ];
+  var DEFAULT_GLOBAL_SETTINGS = {
+    geminiApiKey: "",
+    geminiModel: DEFAULT_GENERATIVE_MODEL,
+    geminiFallbackModels: [...DEFAULT_FALLBACK_MODELS],
+    discoveredModels: [...DEFAULT_KNOWN_MODELS],
+    braveApiKey: "",
+    autoClassify: true,
+    useDecisionFastPath: true,
+    decisionConfidenceThreshold: 0.75,
+    openInNewTab: true,
+    defaultSort: "dateAdded-desc"
+  };
+
+  // src/modules/settings/discovery.ts
+  function getCleanModelName(rawName) {
+    if (!rawName) return "";
+    return rawName.startsWith("models/") ? rawName.slice("models/".length) : rawName;
+  }
+  function categorizeModelFamily(cleanName) {
+    const lower = cleanName.toLowerCase();
+    if (lower.includes("flash-lite") || lower.includes("-8b")) {
+      return "flash-lite";
+    }
+    if (lower.includes("preview") || lower.includes("exp")) {
+      return "preview";
+    }
+    if (lower.includes("flash")) {
+      return "flash";
+    }
+    if (lower.includes("pro")) {
+      return "pro";
+    }
+    return "other";
+  }
+  function formatModelDisplayName(cleanName, officialDisplayName) {
+    if (officialDisplayName && officialDisplayName.trim()) {
+      return officialDisplayName.trim();
+    }
+    return cleanName.replace(/^gemini-/i, "Gemini ").replace(/-/g, " ").replace(/\b\w/g, (l) => l.toUpperCase());
+  }
+  async function fetchAvailableModels(apiKey) {
+    const key = apiKey.trim();
+    if (!key) {
+      return {
+        success: false,
+        models: [...DEFAULT_KNOWN_MODELS],
+        error: "Please enter a Gemini API key first."
+      };
+    }
+    const endpoint = "https://generativelanguage.googleapis.com/v1beta/models";
+    try {
+      const res = await fetch(endpoint, {
+        method: "GET",
+        headers: {
+          "Accept": "application/json",
+          "x-goog-api-key": key
+        }
+      });
+      if (!res.ok) {
+        if (res.status === 400 || res.status === 403) {
+          return {
+            success: false,
+            models: [...DEFAULT_KNOWN_MODELS],
+            error: `Invalid API key (HTTP ${res.status}). Check your Google AI Studio key.`
+          };
+        }
+        return {
+          success: false,
+          models: [...DEFAULT_KNOWN_MODELS],
+          error: `Failed to fetch models (HTTP ${res.status}).`
+        };
+      }
+      const data = await res.json();
+      const rawList = Array.isArray(data.models) ? data.models : [];
+      const discovered = [];
+      for (const m of rawList) {
+        if (!m || !m.name) continue;
+        const methods = Array.isArray(m.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
+        if (!methods.includes("generateContent")) continue;
+        const cleanName = getCleanModelName(m.name);
+        if (!cleanName.toLowerCase().startsWith("gemini")) continue;
+        discovered.push({
+          name: cleanName,
+          displayName: formatModelDisplayName(cleanName, m.displayName),
+          description: m.description || "",
+          inputTokenLimit: typeof m.inputTokenLimit === "number" ? m.inputTokenLimit : void 0,
+          outputTokenLimit: typeof m.outputTokenLimit === "number" ? m.outputTokenLimit : void 0,
+          family: categorizeModelFamily(cleanName)
+        });
+      }
+      const familyWeight = {
+        "flash": 1,
+        "flash-lite": 2,
+        "preview": 3,
+        "pro": 4,
+        "other": 5
+      };
+      discovered.sort((a, b) => {
+        const wA = familyWeight[a.family || "other"];
+        const wB = familyWeight[b.family || "other"];
+        if (wA !== wB) return wA - wB;
+        return a.displayName.localeCompare(b.displayName);
+      });
+      if (discovered.length === 0) {
+        return {
+          success: true,
+          models: [...DEFAULT_KNOWN_MODELS]
+        };
+      }
+      return {
+        success: true,
+        models: discovered
+      };
+    } catch (err) {
+      return {
+        success: false,
+        models: [...DEFAULT_KNOWN_MODELS],
+        error: err?.message || "Network error fetching models from Gemini API."
+      };
+    }
+  }
+
+  // src/modules/settings/manager.ts
+  var SETTINGS_STORAGE_KEY = "appDirectory_global_settings";
+  var currentSettings = loadStoredSettings();
+  function loadStoredSettings() {
+    try {
+      const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+      if (!raw) return { ...DEFAULT_GLOBAL_SETTINGS };
+      const parsed = JSON.parse(raw);
+      const migratedModel = migrateDeprecatedModelId(parsed.geminiModel);
+      const migratedFallbacks = migrateDeprecatedFallbackModels(parsed.geminiFallbackModels, migratedModel);
+      const hasStaleDefaults = Array.isArray(parsed.discoveredModels) && parsed.discoveredModels.some((m) => m?.name === "gemini-2.5-flash") && !parsed.discoveredModels.some((m) => m?.name === "gemini-3.5-flash-lite");
+      return {
+        ...DEFAULT_GLOBAL_SETTINGS,
+        ...parsed,
+        geminiModel: migratedModel,
+        geminiFallbackModels: migratedFallbacks,
+        discoveredModels: Array.isArray(parsed.discoveredModels) && parsed.discoveredModels.length > 0 && !hasStaleDefaults ? parsed.discoveredModels : [...DEFAULT_KNOWN_MODELS]
+      };
+    } catch (err) {
+      console.warn("[Settings] Failed to parse stored settings:", err);
+      return { ...DEFAULT_GLOBAL_SETTINGS };
+    }
+  }
+  function getSettings() {
+    return { ...currentSettings };
+  }
+  function updateSettings(partial) {
+    currentSettings = {
+      ...currentSettings,
+      ...partial
+    };
+    try {
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(currentSettings));
+    } catch (err) {
+      console.error("[Settings] Failed to save settings to localStorage:", err);
+    }
+    broadcastSettingsToExtension(currentSettings);
+    return { ...currentSettings };
+  }
+  function broadcastSettingsToExtension(settings) {
+    if (typeof window !== "undefined" && typeof window.postMessage === "function") {
+      window.postMessage({
+        type: "APP_DIRECTORY_SAVE_SETTINGS",
+        settings: {
+          geminiApiKey: settings.geminiApiKey,
+          geminiModel: settings.geminiModel,
+          geminiFallbackModels: settings.geminiFallbackModels,
+          discoveredModels: settings.discoveredModels,
+          braveApiKey: settings.braveApiKey,
+          autoClassify: settings.autoClassify,
+          useDecisionFastPath: settings.useDecisionFastPath,
+          decisionConfidenceThreshold: settings.decisionConfidenceThreshold
+        }
+      }, "*");
+    }
+  }
+  function requestExtensionSettings() {
+    if (typeof window !== "undefined" && typeof window.postMessage === "function") {
+      window.postMessage({
+        type: "APP_DIRECTORY_REQUEST_SETTINGS"
+      }, "*");
+    }
+  }
+  function syncSettingsFromExtension(extSettings) {
+    if (!extSettings || typeof extSettings !== "object") return;
+    let changed = false;
+    const next = {};
+    if (extSettings.geminiApiKey !== void 0 && extSettings.geminiApiKey !== currentSettings.geminiApiKey) {
+      next.geminiApiKey = extSettings.geminiApiKey;
+      changed = true;
+    }
+    if (extSettings.geminiModel) {
+      const migratedExtModel = migrateDeprecatedModelId(extSettings.geminiModel);
+      if (migratedExtModel !== currentSettings.geminiModel) {
+        next.geminiModel = migratedExtModel;
+        changed = true;
+      }
+    }
+    if (Array.isArray(extSettings.geminiFallbackModels)) {
+      const activePrimary = next.geminiModel || currentSettings.geminiModel;
+      next.geminiFallbackModels = migrateDeprecatedFallbackModels(extSettings.geminiFallbackModels, activePrimary);
+      changed = true;
+    }
+    if (Array.isArray(extSettings.discoveredModels) && extSettings.discoveredModels.length > 0) {
+      next.discoveredModels = extSettings.discoveredModels;
+      changed = true;
+    }
+    if (extSettings.braveApiKey !== void 0 && extSettings.braveApiKey !== currentSettings.braveApiKey) {
+      next.braveApiKey = extSettings.braveApiKey;
+      changed = true;
+    }
+    if (extSettings.autoClassify !== void 0 && extSettings.autoClassify !== currentSettings.autoClassify) {
+      next.autoClassify = extSettings.autoClassify;
+      changed = true;
+    }
+    if (extSettings.useDecisionFastPath !== void 0 && extSettings.useDecisionFastPath !== currentSettings.useDecisionFastPath) {
+      next.useDecisionFastPath = extSettings.useDecisionFastPath;
+      changed = true;
+    }
+    if (typeof extSettings.decisionConfidenceThreshold === "number" && extSettings.decisionConfidenceThreshold !== currentSettings.decisionConfidenceThreshold) {
+      next.decisionConfidenceThreshold = extSettings.decisionConfidenceThreshold;
+      changed = true;
+    }
+    if (changed) {
+      currentSettings = { ...currentSettings, ...next };
+      try {
+        localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(currentSettings));
+      } catch (_) {
+      }
+      populateSettingsForm();
+    }
+  }
+  async function testGeminiConnection(apiKey, model, checkDecisionsApi = false) {
+    const key = apiKey.trim();
+    if (!key) {
+      return { success: false, message: "Please enter a Gemini API key first." };
+    }
+    const targetModel = migrateDeprecatedModelId(model);
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent`;
+    const pingGenerative = async () => {
+      try {
+        const res = await fetch(endpoint, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": key
+          },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: "Ping test. Reply with OK." }] }]
+          })
+        });
+        return { ok: res.ok, status: res.status };
+      } catch (err) {
+        return { ok: false, status: 0, err: err?.message || "Network error" };
+      }
+    };
+    const pingDecisions = async () => {
+      try {
+        const res = await fetch("https://generativelanguage.googleapis.com/v1beta/decisions", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": key
+          },
+          body: JSON.stringify({
+            model: GEMINI_DECISION_MODEL,
+            input: "Ping test.",
+            questions: {
+              ping: {
+                type: "noul",
+                instructions: "Is this a ping test?"
+              }
+            }
+          })
+        });
+        return { ok: res.ok, status: res.status };
+      } catch (err) {
+        return { ok: false, status: 0, err: err?.message || "Network error" };
+      }
+    };
+    const formatFailure = (label, status, err) => {
+      if (status === 400 || status === 403) return `${label}: Invalid API key (HTTP ${status})`;
+      if (status === 429) return `${label}: Rate limit reached (HTTP 429)`;
+      if (status === 503) return `${label}: Temporarily overloaded (HTTP 503)`;
+      if (status > 0) return `${label}: HTTP ${status}`;
+      return `${label}: ${err || "Network error"}`;
+    };
+    const [genRes, decRes] = await Promise.all([
+      pingGenerative(),
+      checkDecisionsApi ? pingDecisions() : Promise.resolve(null)
+    ]);
+    if (!genRes.ok) {
+      if (genRes.status === 400 || genRes.status === 403) {
+        return { success: false, message: `Invalid API key (HTTP ${genRes.status}). Check your Google AI Studio key.` };
+      }
+      if (genRes.status === 429) {
+        return { success: false, message: "Rate limit reached (HTTP 429). Please wait a moment." };
+      }
+      if (genRes.status === 503) {
+        const altModel = targetModel === DEFAULT_GENERATIVE_MODEL ? "gemini-3.8-flash" : DEFAULT_GENERATIVE_MODEL;
+        return { success: false, message: `${targetModel} is temporarily overloaded (HTTP 503). You can switch to ${altModel}.` };
+      }
+      if (genRes.status > 0) {
+        return { success: false, message: `API Error (HTTP ${genRes.status}).` };
+      }
+      return { success: false, message: genRes.err || "Network error connecting to Gemini API." };
+    }
+    if (decRes) {
+      if (decRes.ok) {
+        return { success: true, message: `Connected to ${targetModel} and ${GEMINI_DECISION_MODEL} successfully!` };
+      }
+      return {
+        success: false,
+        message: `Connected to ${targetModel}, but ${formatFailure(GEMINI_DECISION_MODEL, decRes.status, decRes.err)}.`
+      };
+    }
+    return { success: true, message: `Connected to ${targetModel} successfully!` };
+  }
+  function openSettingsModal(defaultTab = "ai") {
+    const backdrop = document.getElementById("settingsModalBackdrop");
+    if (!backdrop) return;
+    populateSettingsForm();
+    switchSettingsTab(defaultTab);
+    backdrop.classList.add("active");
+    backdrop.style.display = "flex";
+    document.body.style.overflow = "hidden";
+    const testStatus = document.getElementById("settingsTestAiStatus");
+    if (testStatus) {
+      testStatus.style.display = "none";
+      testStatus.textContent = "";
+    }
+  }
+  function closeSettingsModal() {
+    const backdrop = document.getElementById("settingsModalBackdrop");
+    if (!backdrop) return;
+    backdrop.classList.remove("active");
+    backdrop.style.display = "";
+    document.body.style.overflow = "";
+  }
+  function switchSettingsTab(tabName) {
+    const tabsNav = document.getElementById("settingsTabsNav");
+    if (!tabsNav) return;
+    const buttons = tabsNav.querySelectorAll(".settings-tab-btn");
+    buttons.forEach((btn) => {
+      const target = btn.getAttribute("data-tab");
+      btn.classList.toggle("active", target === tabName);
+    });
+    const panes = document.querySelectorAll(".settings-tab-pane");
+    panes.forEach((pane) => {
+      const id = pane.id;
+      pane.classList.toggle("active", id === `settingsTabPane_${tabName}` || id === `${tabName}Tab`);
+    });
+  }
+  function getAvailableModelsList() {
+    if (Array.isArray(currentSettings.discoveredModels) && currentSettings.discoveredModels.length > 0) {
+      return currentSettings.discoveredModels;
+    }
+    return [...DEFAULT_KNOWN_MODELS];
+  }
+  function renderModelSelectOptions(selectEl, selectedValue) {
+    const models = getAvailableModelsList();
+    selectEl.innerHTML = "";
+    const groups = {
+      "flash": [],
+      "flash-lite": [],
+      "preview": [],
+      "pro": [],
+      "other": []
+    };
+    for (const m of models) {
+      const fam = m.family || "other";
+      if (groups[fam]) groups[fam].push(m);
+      else groups.other.push(m);
+    }
+    const groupLabels = {
+      "flash": "\u26A1 Flash Models (Fast, High Quality)",
+      "flash-lite": "\u{1FAB6} Flash-Lite Models (Ultra Fast, High Quota)",
+      "preview": "\u{1F9EA} Preview & Experimental Models",
+      "pro": "\u{1F9E0} Pro Models (Deep Reasoning)",
+      "other": "\u{1F4E6} Other Gemini Models"
+    };
+    for (const [key, list] of Object.entries(groups)) {
+      if (list.length === 0) continue;
+      const optGroup = document.createElement("optgroup");
+      optGroup.label = groupLabels[key] || key;
+      for (const m of list) {
+        const opt = document.createElement("option");
+        opt.value = m.name;
+        opt.textContent = `${m.displayName} (${m.name})`;
+        if (m.name === selectedValue) {
+          opt.selected = true;
+        }
+        optGroup.appendChild(opt);
+      }
+      selectEl.appendChild(optGroup);
+    }
+    if (selectedValue && !models.some((m) => m.name === selectedValue)) {
+      const customOpt = document.createElement("option");
+      customOpt.value = selectedValue;
+      customOpt.textContent = `${selectedValue} (Custom)`;
+      customOpt.selected = true;
+      selectEl.appendChild(customOpt);
+    }
+  }
+  function renderFallbackChainList() {
+    const container = document.getElementById("settingsFallbackChainList");
+    if (!container) return;
+    container.innerHTML = "";
+    const fallbackList = Array.isArray(currentSettings.geminiFallbackModels) ? currentSettings.geminiFallbackModels : [];
+    if (fallbackList.length === 0) {
+      const emptyMsg = document.createElement("div");
+      emptyMsg.className = "fallback-empty-hint";
+      emptyMsg.textContent = "No fallback models configured. Add one below to automatically recover if primary hits 429/503.";
+      container.appendChild(emptyMsg);
+      return;
+    }
+    fallbackList.forEach((fbModel, idx) => {
+      const row = document.createElement("div");
+      row.className = "settings-fallback-row";
+      row.dataset.index = String(idx);
+      const badge = document.createElement("span");
+      badge.className = "fallback-badge-pill";
+      badge.textContent = `Fallback ${idx + 1}`;
+      const select = document.createElement("select");
+      select.className = "form-select settings-fallback-item-select";
+      renderModelSelectOptions(select, fbModel);
+      select.addEventListener("change", () => {
+        fallbackList[idx] = select.value;
+        currentSettings.geminiFallbackModels = [...fallbackList];
+      });
+      const removeBtn = document.createElement("button");
+      removeBtn.type = "button";
+      removeBtn.className = "btn btn-ghost btn-xs remove-fallback-btn";
+      removeBtn.title = "Remove this fallback model";
+      removeBtn.innerHTML = "\u2715";
+      removeBtn.addEventListener("click", () => {
+        fallbackList.splice(idx, 1);
+        currentSettings.geminiFallbackModels = [...fallbackList];
+        renderFallbackChainList();
+      });
+      row.appendChild(badge);
+      row.appendChild(select);
+      row.appendChild(removeBtn);
+      container.appendChild(row);
+    });
+  }
+  function populateSettingsForm() {
+    const geminiKeyInput = document.getElementById("settingsGeminiKey");
+    const geminiModelSelect = document.getElementById("settingsGeminiModel");
+    const braveKeyInput = document.getElementById("settingsBraveKey");
+    const autoClassifyCheckbox = document.getElementById("settingsAutoClassify");
+    const useDecisionFastPathCheckbox = document.getElementById("settingsUseDecisionFastPath");
+    const openInNewTabCheckbox = document.getElementById("settingsOpenInNewTab");
+    const defaultSortSelect = document.getElementById("settingsDefaultSort");
+    if (geminiKeyInput) geminiKeyInput.value = currentSettings.geminiApiKey || "";
+    if (geminiModelSelect) {
+      renderModelSelectOptions(geminiModelSelect, currentSettings.geminiModel || DEFAULT_GENERATIVE_MODEL);
+    }
+    renderFallbackChainList();
+    if (braveKeyInput) braveKeyInput.value = currentSettings.braveApiKey || "";
+    if (autoClassifyCheckbox) autoClassifyCheckbox.checked = currentSettings.autoClassify !== false;
+    if (useDecisionFastPathCheckbox) useDecisionFastPathCheckbox.checked = currentSettings.useDecisionFastPath !== false;
+    if (openInNewTabCheckbox) openInNewTabCheckbox.checked = currentSettings.openInNewTab !== false;
+    if (defaultSortSelect) defaultSortSelect.value = currentSettings.defaultSort || "dateAdded-desc";
+  }
+  function readFormSettings() {
+    const geminiKeyInput = document.getElementById("settingsGeminiKey");
+    const geminiModelSelect = document.getElementById("settingsGeminiModel");
+    const braveKeyInput = document.getElementById("settingsBraveKey");
+    const autoClassifyCheckbox = document.getElementById("settingsAutoClassify");
+    const useDecisionFastPathCheckbox = document.getElementById("settingsUseDecisionFastPath");
+    const openInNewTabCheckbox = document.getElementById("settingsOpenInNewTab");
+    const defaultSortSelect = document.getElementById("settingsDefaultSort");
+    const fallbackSelects = document.querySelectorAll(".settings-fallback-item-select");
+    const fallbackModels = [];
+    fallbackSelects.forEach((sel) => {
+      const val = sel.value.trim();
+      if (val && !fallbackModels.includes(val)) {
+        fallbackModels.push(val);
+      }
+    });
+    return {
+      geminiApiKey: geminiKeyInput ? geminiKeyInput.value.trim() : currentSettings.geminiApiKey,
+      geminiModel: geminiModelSelect ? geminiModelSelect.value : currentSettings.geminiModel,
+      geminiFallbackModels: fallbackModels.length > 0 ? fallbackModels : currentSettings.geminiFallbackModels,
+      discoveredModels: currentSettings.discoveredModels || [...DEFAULT_KNOWN_MODELS],
+      braveApiKey: braveKeyInput ? braveKeyInput.value.trim() : currentSettings.braveApiKey,
+      autoClassify: autoClassifyCheckbox ? autoClassifyCheckbox.checked : currentSettings.autoClassify,
+      useDecisionFastPath: useDecisionFastPathCheckbox ? useDecisionFastPathCheckbox.checked : currentSettings.useDecisionFastPath,
+      decisionConfidenceThreshold: currentSettings.decisionConfidenceThreshold ?? DEFAULT_GLOBAL_SETTINGS.decisionConfidenceThreshold,
+      openInNewTab: openInNewTabCheckbox ? openInNewTabCheckbox.checked : currentSettings.openInNewTab,
+      defaultSort: defaultSortSelect ? defaultSortSelect.value : currentSettings.defaultSort
+    };
+  }
+  var isSettingsModalInitialized = false;
+  function initSettingsModal() {
+    if (isSettingsModalInitialized) return;
+    isSettingsModalInitialized = true;
+    const settingsBtn2 = document.getElementById("settingsBtn");
+    const backdrop = document.getElementById("settingsModalBackdrop");
+    const closeBtn = document.getElementById("settingsModalCloseBtn");
+    const cancelBtn2 = document.getElementById("settingsModalCancelBtn");
+    const saveBtn = document.getElementById("saveSettingsBtn");
+    const resetBtn = document.getElementById("resetSettingsBtn");
+    const testAiBtn = document.getElementById("settingsTestAiBtn");
+    const testStatus = document.getElementById("settingsTestAiStatus");
+    const discoverBtn = document.getElementById("settingsDiscoverModelsBtn");
+    const discoverStatus = document.getElementById("settingsDiscoverStatus");
+    const addFallbackBtn = document.getElementById("settingsAddFallbackBtn");
+    const geminiToggle = document.getElementById("settingsGeminiKeyToggle");
+    const braveToggle = document.getElementById("settingsBraveKeyToggle");
+    const geminiKeyInput = document.getElementById("settingsGeminiKey");
+    const braveKeyInput = document.getElementById("settingsBraveKey");
+    if (settingsBtn2) {
+      settingsBtn2.addEventListener("click", () => openSettingsModal("ai"));
+    }
+    if (closeBtn) closeBtn.addEventListener("click", closeSettingsModal);
+    if (cancelBtn2) cancelBtn2.addEventListener("click", closeSettingsModal);
+    if (backdrop) {
+      backdrop.addEventListener("click", (e) => {
+        if (e.target === backdrop) closeSettingsModal();
+      });
+    }
+    const tabsNav = document.getElementById("settingsTabsNav");
+    if (tabsNav) {
+      tabsNav.addEventListener("click", (e) => {
+        const btn = e.target.closest(".settings-tab-btn");
+        if (btn) {
+          const tab = btn.getAttribute("data-tab");
+          if (tab) switchSettingsTab(tab);
+        }
+      });
+    }
+    if (geminiToggle && geminiKeyInput) {
+      geminiToggle.addEventListener("click", () => {
+        const isPassword = geminiKeyInput.type === "password";
+        geminiKeyInput.type = isPassword ? "text" : "password";
+        geminiToggle.textContent = isPassword ? "\u{1F648}" : "\u{1F441}\uFE0F";
+      });
+    }
+    if (braveToggle && braveKeyInput) {
+      braveToggle.addEventListener("click", () => {
+        const isPassword = braveKeyInput.type === "password";
+        braveKeyInput.type = isPassword ? "text" : "password";
+        braveToggle.textContent = isPassword ? "\u{1F648}" : "\u{1F441}\uFE0F";
+      });
+    }
+    if (discoverBtn) {
+      discoverBtn.addEventListener("click", async () => {
+        const key = geminiKeyInput ? geminiKeyInput.value.trim() : currentSettings.geminiApiKey;
+        if (!key) {
+          if (discoverStatus) {
+            discoverStatus.style.display = "inline-flex";
+            discoverStatus.className = "settings-status-badge error";
+            discoverStatus.textContent = "Please enter a Gemini API key first.";
+          }
+          return;
+        }
+        if (discoverStatus) {
+          discoverStatus.style.display = "inline-flex";
+          discoverStatus.className = "settings-status-badge loading";
+          discoverStatus.textContent = "Fetching models from Gemini API\u2026";
+        }
+        discoverBtn.setAttribute("disabled", "true");
+        const result = await fetchAvailableModels(key);
+        discoverBtn.removeAttribute("disabled");
+        if (result.success && result.models.length > 0) {
+          currentSettings.discoveredModels = result.models;
+          updateSettings({ discoveredModels: result.models });
+          const modelSelect = document.getElementById("settingsGeminiModel");
+          if (modelSelect) {
+            renderModelSelectOptions(modelSelect, currentSettings.geminiModel);
+          }
+          renderFallbackChainList();
+          if (discoverStatus) {
+            discoverStatus.style.display = "inline-flex";
+            discoverStatus.className = "settings-status-badge success";
+            discoverStatus.textContent = `\u2713 Discovered ${result.models.length} models for your key`;
+          }
+        } else {
+          if (discoverStatus) {
+            discoverStatus.style.display = "inline-flex";
+            discoverStatus.className = "settings-status-badge error";
+            discoverStatus.textContent = result.error || "Failed to fetch models.";
+          }
+        }
+      });
+    }
+    if (addFallbackBtn) {
+      addFallbackBtn.addEventListener("click", () => {
+        const available = getAvailableModelsList();
+        const currentList = Array.isArray(currentSettings.geminiFallbackModels) ? [...currentSettings.geminiFallbackModels] : [];
+        const primary = currentSettings.geminiModel || DEFAULT_GENERATIVE_MODEL;
+        const nextCandidate = available.find((m) => m.name !== primary && !currentList.includes(m.name));
+        const chosen = nextCandidate ? nextCandidate.name : "gemini-3.8-flash";
+        currentList.push(chosen);
+        currentSettings.geminiFallbackModels = currentList;
+        renderFallbackChainList();
+      });
+    }
+    if (testAiBtn) {
+      testAiBtn.addEventListener("click", async () => {
+        const geminiKey = geminiKeyInput ? geminiKeyInput.value.trim() : "";
+        const geminiModelSelect = document.getElementById("settingsGeminiModel");
+        const model = geminiModelSelect ? geminiModelSelect.value : DEFAULT_GENERATIVE_MODEL;
+        const decisionFastPathCheckbox = document.getElementById("settingsUseDecisionFastPath");
+        const checkDecisionsApi = decisionFastPathCheckbox ? decisionFastPathCheckbox.checked : currentSettings.useDecisionFastPath !== false;
+        if (!geminiKey) {
+          if (testStatus) {
+            testStatus.style.display = "inline-flex";
+            testStatus.className = "settings-status-badge error";
+            testStatus.textContent = "Please enter a Gemini API key.";
+          }
+          return;
+        }
+        if (testStatus) {
+          testStatus.style.display = "inline-flex";
+          testStatus.className = "settings-status-badge loading";
+          testStatus.textContent = "Testing connection\u2026";
+        }
+        testAiBtn.setAttribute("disabled", "true");
+        const result = await testGeminiConnection(geminiKey, model, checkDecisionsApi);
+        testAiBtn.removeAttribute("disabled");
+        if (testStatus) {
+          testStatus.style.display = "inline-flex";
+          testStatus.className = `settings-status-badge ${result.success ? "success" : "error"}`;
+          testStatus.textContent = result.message;
+        }
+      });
+    }
+    if (saveBtn) {
+      saveBtn.addEventListener("click", () => {
+        const updated = readFormSettings();
+        updateSettings(updated);
+        closeSettingsModal();
+        showToast("Settings saved successfully");
+      });
+    }
+    if (resetBtn) {
+      resetBtn.addEventListener("click", () => {
+        if (confirm("Reset all settings to default values?")) {
+          updateSettings(DEFAULT_GLOBAL_SETTINGS);
+          populateSettingsForm();
+          showToast("Settings reset to defaults");
+        }
+      });
+    }
+    setTimeout(requestExtensionSettings, 300);
+  }
+
+  // src/extension/taxonomy.ts
+  var TAXONOMY_SYSTEM_PROMPT = `# AI Website Taxonomy Classifier
+
+You are an expert taxonomy classification engine for "App Directory", a directory of web applications, AI tools, developer tools, and digital platforms.
+
+## Core Purpose
+Classify websites and products into a consistent taxonomy. A site can and should have multiple tags when each tag adds distinct, meaningful value.
+
+## Fundamental Principles
+1. PREFER EXISTING DIRECTORY TAGS: Always prioritize the user's existing taxonomy categories provided in the prompt.
+2. SUBSTANTIAL CAPABILITY ONLY: A feature must be a core, first-class capability to warrant a tag. Do not tag broad business or creative platforms with every minor embedded AI feature.
+3. SPECIFICITY OVER GENERALITY: Prefer the most specific category (e.g. \`Coding Agents\`) over broad generic labels (e.g. generic \`Developer Tools\` or redundant \`AI Coding\`).
+4. NEW-TAG DISCIPLINE: Only propose a new tag if:
+   - No existing directory tag accurately captures the product's primary category.
+   - It represents a distinct, reusable category (not a one-off feature or trademark).
+   - It is not a synonym or minor rephrasing of an existing tag.
+   - If a new tag is proposed, limit to at most 1 high-confidence new tag.
+
+## Critical Category Distinctions
+- **Agents vs Multi-Agent Systems**:
+  - \`Agents\`: Autonomous systems that take actions or use tools rather than just conversational chat.
+  - \`Multi-Agent Systems\`: Systems where multiple agents actively collaborate or orchestrate as a core product feature (e.g., CrewAI, AutoGen). Do NOT tag just because an app has multiple different assistant bots.
+- **AI Models Aggregator vs Coding Agents Aggregator**:
+  - \`AI Models Aggregator\`: Discovery, routing, access, or benchmarking across multiple LLM models/providers (e.g., OpenRouter, Artificial Analysis, Poe).
+  - \`Coding Agents Aggregator\`: Platforms that specifically aggregate/provide multiple coding-agent experiences (e.g., T3 Code, Kilo, Cline).
+- **AI Agent Development vs Agents**:
+  - \`AI Agent Development\`: Frameworks/SDKs/platforms for building and deploying agents (e.g., LangChain, LiveKit).
+- **Voice AI vs AI Voice**:
+  - \`Voice AI\`: Conversational, real-time voice agents and voice-to-voice interaction (e.g., Retell AI, Vapi).
+  - \`AI Voice\`: Voice generation, voice cloning, or voiceover speech synthesis (e.g., ElevenLabs).
+- **Local AI**:
+  - Requires meaningful, first-class on-device or local model inference (e.g., Ollama, LM Studio, Jan, LocalAI), not merely an open-source codebase.
+- **AI Computer Use**:
+  - Agents that operate a computer GUI, browser, or desktop applications (click, type, navigate).
+- **AI Code Review**:
+  - AI specifically analyzing PRs/code for security, bugs, or standards (e.g., Greptile, CodeRabbit). Distinct from autonomous coding agents.
+- **AI App Builder vs AI Website Builder**:
+  - \`AI App Builder\`: Prompt-to-full-stack-application builders (e.g., Bolt.new, Lovable, v0).
+  - \`AI Website Builder\`: Website generation platforms (e.g., Framer AI, Relume).
+- **CI/CD**:
+  - First-class continuous integration and delivery pipelines (e.g., GitHub Actions, Blacksmith, CircleCI). Do not tag merely because a platform has a deploy button.
+- **Containerization**:
+  - Container runtimes, images, and tooling (e.g., Docker). Not primarily CI/CD.
+- **AI Model Evaluation**:
+  - Benchmarks, leaderboards, model comparison, human eval (e.g., LMSYS Chatbot Arena, Artificial Analysis, BenchmarkList).
+- **AI Tracking vs AI Timeline vs AI News**:
+  - \`AI Tracking\`: Ongoing industry/model release monitoring.
+  - \`AI Timeline\`: Chronological history/reference.
+  - \`AI News\`: News publication / articles.
+- **AI Tools Directory**:
+  - Directories specifically for finding AI tools and software (e.g., There's An AI For That).
+- **AI Workflow Automation**:
+  - Node/pipeline based automation (e.g., n8n, Make, Flowise, Dify).
+
+## Output Format
+You MUST output strictly a valid JSON object matching this schema with no markdown code blocks outside:
+{
+  "recommendedTags": ["Tag 1", "Tag 2"],
+  "newTags": ["Any tag from recommendedTags that is not in the Available Categories list"],
+  "reasoning": "Brief 1-2 sentence explanation of why these tags apply."
+}
+`;
+  function buildTaxonomyUserPrompt(context, availableCategories, searchSnippets, decisionHintTags) {
+    const existingList = availableCategories.length > 0 ? availableCategories.join(", ") : "None yet";
+    let prompt = `Classify this website based on the taxonomy guidelines.
+
+`;
+    prompt += `### Target Website Information:
+`;
+    prompt += `- URL: ${context.url}
+`;
+    prompt += `- Title: ${context.title}
+`;
+    if (context.description) {
+      prompt += `- Meta Description: ${context.description}
+`;
+    }
+    if (context.headings.length > 0) {
+      prompt += `- Main Headings: ${context.headings.slice(0, 6).join(" | ")}
+`;
+    }
+    if (context.schemaTypes.length > 0) {
+      prompt += `- Schema.org Types: ${context.schemaTypes.join(", ")}
+`;
+    }
+    if (context.heroText) {
+      prompt += `- Hero Tagline/Text: ${context.heroText}
+`;
+    }
+    if (context.bodySummary) {
+      prompt += `- Page Content Snippet: ${context.bodySummary.slice(0, 1800)}
+`;
+    }
+    if (searchSnippets && searchSnippets.length > 0) {
+      prompt += `
+### External Web Search Context (Brave Search Grounding):
+`;
+      searchSnippets.forEach((s, idx) => {
+        prompt += `[Result ${idx + 1}] ${s}
+`;
+      });
+    }
+    prompt += `
+### Available Categories in User's App Directory:
+`;
+    prompt += `[ ${existingList} ]
+
+`;
+    if (decisionHintTags && decisionHintTags.length > 0) {
+      prompt += `### Pre-matched Existing Tags (from fast classifier):
+`;
+      prompt += `[ ${decisionHintTags.join(", ")} ]
+`;
+      prompt += `Keep any of these that fit, and focus on whether a genuinely distinct new tag is needed.
+
+`;
+    }
+    prompt += `### Instructions:
+1. Select 1 to 5 of the most fitting tags. Prioritize the Available Categories list above whenever they fit.
+2. If none of the available categories fit well, or if a crucial distinct category is missing, you MUST suggest 1-2 new appropriate tags (e.g., "Internet History", "Digital Archive", "AI History", etc.).
+3. Put ALL recommended tags (both existing and newly created) inside "recommendedTags" so they are applied to the bookmark.
+4. If any tags in "recommendedTags" are NOT in the Available Categories list, list them in "newTags".
+5. In "reasoning", provide a concise 1-2 sentence rationale explaining your choices.
+6. Respond ONLY with the requested JSON object.`;
+    return prompt;
+  }
+
   // src/modules/settings/classifier.ts
   async function classifyBookmarkWithAI(url, title, description = "", availableCategories, forceSearch = false, onProgress) {
     const settings = getSettings();
@@ -5863,18 +5905,20 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
     );
     const modelsToTry = [];
     if (settings.geminiModel && settings.geminiModel.trim()) {
-      modelsToTry.push(settings.geminiModel.trim());
+      modelsToTry.push(migrateDeprecatedModelId(settings.geminiModel));
     }
     if (Array.isArray(settings.geminiFallbackModels)) {
       for (const fm of settings.geminiFallbackModels) {
         const trimmed = (fm || "").trim();
-        if (trimmed && !modelsToTry.includes(trimmed)) {
-          modelsToTry.push(trimmed);
+        if (!trimmed) continue;
+        const migrated = migrateDeprecatedModelId(trimmed);
+        if (!modelsToTry.includes(migrated)) {
+          modelsToTry.push(migrated);
         }
       }
     }
     if (modelsToTry.length === 0) {
-      modelsToTry.push("gemini-2.5-flash");
+      modelsToTry.push(DEFAULT_GENERATIVE_MODEL);
     }
     let lastError = "UNKNOWN_ERROR";
     for (let idx = 0; idx < modelsToTry.length; idx++) {
@@ -5891,10 +5935,13 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
       let response = null;
       let fetchError = null;
       try {
-        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(currentModel)}:generateContent?key=${encodeURIComponent(geminiApiKey)}`;
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(currentModel)}:generateContent`;
         response = await fetch(endpoint, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": geminiApiKey
+          },
           body: JSON.stringify({
             system_instruction: {
               parts: [{ text: TAXONOMY_SYSTEM_PROMPT }]
@@ -10038,7 +10085,7 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
       return true;
     }
   };
-  var DEFAULT_CLOUDFLARE_WORKER_URL = (true ? "" : "").trim().replace(/\/+$/, "");
+  var DEFAULT_CLOUDFLARE_WORKER_URL = (true ? "https://app-directory-sync.ashleychrisanthus.workers.dev" : "").trim().replace(/\/+$/, "");
   function createLockerAdapter(config) {
     if (config.provider === "supabase" && config.supabaseUrl && config.supabaseAnonKey) {
       return new SupabaseLocker(config.supabaseUrl, config.supabaseAnonKey);

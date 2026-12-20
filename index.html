@@ -1039,10 +1039,10 @@
             <div class="settings-form-group">
               <label for="settingsGeminiModel">Primary Gemini Model</label>
               <select id="settingsGeminiModel" class="form-select">
-                <option value="gemini-2.5-flash">gemini-2.5-flash (Recommended · Fast, robust free tier)</option>
-                <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite (Ultra-fast · Dedicated quota)</option>
-                <option value="gemini-2.0-flash">gemini-2.0-flash (Standard model)</option>
-                <option value="gemini-3.8-flash">gemini-3.8-flash (Latest preview)</option>
+                <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Recommended · Fast, cost-effective default)</option>
+                <option value="gemini-3.8-flash">gemini-3.8-flash (Latest full Flash)</option>
+                <option value="gemini-3.6-flash">gemini-3.6-flash (Standard Flash)</option>
+                <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite (Legacy lightweight)</option>
               </select>
               <div class="settings-action-inline-row" style="margin-top: 6px;">
                 <button type="button" class="btn btn-secondary btn-xs" id="settingsDiscoverModelsBtn">🔍 Discover Available Models</button>
@@ -1085,8 +1085,8 @@
               <label class="settings-toggle-label" for="settingsUseDecisionFastPath">
                 <input type="checkbox" id="settingsUseDecisionFastPath" checked>
                 <span class="settings-toggle-text">
-                  <strong>Gemini Decision 1 Fast-Path</strong>
-                  <small>Score all existing tags first with <code>gemini-decision-1</code> and only route to Flash / Flash-Lite when a new tag is needed.</small>
+                  <strong>Gemini Decision 2 Fast-Path</strong>
+                  <small>Score all existing tags first with <code>gemini-decision-2</code> and only route to Flash / Flash-Lite when a new tag is needed.</small>
                 </span>
               </label>
             </div>

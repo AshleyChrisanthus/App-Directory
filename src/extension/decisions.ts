@@ -4,7 +4,52 @@ import {
   ModelAuditEntry
 } from './types';
 
-export const GEMINI_DECISION_MODEL = 'gemini-decision-1';
+export const GEMINI_DECISION_MODEL = 'gemini-decision-2';
+export const DEFAULT_GENERATIVE_MODEL = 'gemini-3.5-flash-lite';
+export const DEFAULT_FALLBACK_MODELS = ['gemini-3.8-flash'];
+
+const DEPRECATED_MODEL_IDS = new Set(['gemini-2.5-flash']);
+
+/**
+ * Normalizes a configured generative Gemini model ID, migrating retired
+ * models (such as `gemini-2.5-flash`) to `DEFAULT_GENERATIVE_MODEL`.
+ */
+export function migrateDeprecatedModelId(model?: string): string {
+  const trimmed = typeof model === 'string' ? model.trim() : '';
+  if (!trimmed) return DEFAULT_GENERATIVE_MODEL;
+  const clean = trimmed.replace(/^models\//, '');
+  if (DEPRECATED_MODEL_IDS.has(clean)) {
+    return DEFAULT_GENERATIVE_MODEL;
+  }
+  return trimmed;
+}
+
+/**
+ * Migrates a saved fallback model list, deduplicating entries and excluding
+ * the active primary model. Preserves an explicitly saved empty array.
+ */
+export function migrateDeprecatedFallbackModels(
+  models?: unknown,
+  primaryModel?: string
+): string[] {
+  if (!Array.isArray(models)) {
+    return [...DEFAULT_FALLBACK_MODELS];
+  }
+  const normalizedPrimary = primaryModel
+    ? migrateDeprecatedModelId(primaryModel).replace(/^models\//, '')
+    : '';
+  const result: string[] = [];
+  for (const item of models) {
+    if (typeof item !== 'string' || !item.trim()) continue;
+    const migrated = migrateDeprecatedModelId(item);
+    const cleanMigrated = migrated.replace(/^models\//, '');
+    if (normalizedPrimary && cleanMigrated === normalizedPrimary) continue;
+    if (!result.includes(migrated)) {
+      result.push(migrated);
+    }
+  }
+  return result;
+}
 const DECISIONS_API_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/decisions';
 const MAX_DECISION_QUESTIONS = 1000;
 const MAX_RECOMMENDED_TAGS = 5;
@@ -76,7 +121,7 @@ function readNoulProbability(answer?: DecisionApiAnswer): number {
 
 /**
  * Evaluates all existing categories plus a `needs_new_tag` routing predicate
- * in a single Gemini Decisions API (`gemini-decision-1`) forward pass.
+ * in a single Gemini Decisions API (`gemini-decision-2`) forward pass.
  */
 export async function classifyWithDecisionsApi(
   geminiApiKey: string,

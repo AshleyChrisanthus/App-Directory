@@ -151,7 +151,36 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
   }
 
   // src/extension/decisions.ts
-  var GEMINI_DECISION_MODEL = "gemini-decision-1";
+  var GEMINI_DECISION_MODEL = "gemini-decision-2";
+  var DEFAULT_GENERATIVE_MODEL = "gemini-3.5-flash-lite";
+  var DEFAULT_FALLBACK_MODELS = ["gemini-3.8-flash"];
+  var DEPRECATED_MODEL_IDS = /* @__PURE__ */ new Set(["gemini-2.5-flash"]);
+  function migrateDeprecatedModelId(model) {
+    const trimmed = typeof model === "string" ? model.trim() : "";
+    if (!trimmed) return DEFAULT_GENERATIVE_MODEL;
+    const clean = trimmed.replace(/^models\//, "");
+    if (DEPRECATED_MODEL_IDS.has(clean)) {
+      return DEFAULT_GENERATIVE_MODEL;
+    }
+    return trimmed;
+  }
+  function migrateDeprecatedFallbackModels(models, primaryModel) {
+    if (!Array.isArray(models)) {
+      return [...DEFAULT_FALLBACK_MODELS];
+    }
+    const normalizedPrimary = primaryModel ? migrateDeprecatedModelId(primaryModel).replace(/^models\//, "") : "";
+    const result = [];
+    for (const item of models) {
+      if (typeof item !== "string" || !item.trim()) continue;
+      const migrated = migrateDeprecatedModelId(item);
+      const cleanMigrated = migrated.replace(/^models\//, "");
+      if (normalizedPrimary && cleanMigrated === normalizedPrimary) continue;
+      if (!result.includes(migrated)) {
+        result.push(migrated);
+      }
+    }
+    return result;
+  }
   var DECISIONS_API_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/decisions";
   var MAX_DECISION_QUESTIONS = 1e3;
   var MAX_RECOMMENDED_TAGS = 5;
@@ -577,10 +606,17 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
               STORAGE_KEYS.SETTINGS_USE_DECISION_FAST_PATH,
               STORAGE_KEYS.SETTINGS_DECISION_THRESHOLD
             ]);
+            const migratedModel = migrateDeprecatedModelId(
+              res[STORAGE_KEYS.SETTINGS_GEMINI_MODEL]
+            );
+            const migratedFallbacks = migrateDeprecatedFallbackModels(
+              res[STORAGE_KEYS.SETTINGS_GEMINI_FALLBACK_MODELS],
+              migratedModel
+            );
             safeSendResponse({
               geminiApiKey: res[STORAGE_KEYS.SETTINGS_GEMINI_KEY] || "",
-              geminiModel: res[STORAGE_KEYS.SETTINGS_GEMINI_MODEL] || "gemini-2.5-flash",
-              geminiFallbackModels: res[STORAGE_KEYS.SETTINGS_GEMINI_FALLBACK_MODELS] || ["gemini-2.5-flash-lite"],
+              geminiModel: migratedModel,
+              geminiFallbackModels: migratedFallbacks,
               discoveredModels: res[STORAGE_KEYS.SETTINGS_DISCOVERED_MODELS] || [],
               braveApiKey: res[STORAGE_KEYS.SETTINGS_BRAVE_KEY] || "",
               autoClassify: res[STORAGE_KEYS.SETTINGS_AUTO_CLASSIFY] !== false,
@@ -591,8 +627,8 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
             console.warn("[AppDirectory] GET_SETTINGS failed:", err);
             safeSendResponse({
               geminiApiKey: "",
-              geminiModel: "gemini-2.5-flash",
-              geminiFallbackModels: ["gemini-2.5-flash-lite"],
+              geminiModel: DEFAULT_GENERATIVE_MODEL,
+              geminiFallbackModels: [...DEFAULT_FALLBACK_MODELS],
               discoveredModels: [],
               braveApiKey: "",
               autoClassify: true,
@@ -609,7 +645,7 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
             const s = message.settings || {};
             const toSet = {
               [STORAGE_KEYS.SETTINGS_GEMINI_KEY]: s.geminiApiKey || "",
-              [STORAGE_KEYS.SETTINGS_GEMINI_MODEL]: s.geminiModel || "gemini-2.5-flash",
+              [STORAGE_KEYS.SETTINGS_GEMINI_MODEL]: migrateDeprecatedModelId(s.geminiModel),
               [STORAGE_KEYS.SETTINGS_BRAVE_KEY]: s.braveApiKey || "",
               [STORAGE_KEYS.SETTINGS_AUTO_CLASSIFY]: s.autoClassify !== false,
               [STORAGE_KEYS.SETTINGS_USE_DECISION_FAST_PATH]: s.useDecisionFastPath !== false
@@ -985,9 +1021,13 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
       STORAGE_KEYS.SETTINGS_DECISION_THRESHOLD
     ]);
     const geminiApiKey = String(res[STORAGE_KEYS.SETTINGS_GEMINI_KEY] || "").trim();
-    const primaryModel = String(res[STORAGE_KEYS.SETTINGS_GEMINI_MODEL] || "gemini-2.5-flash").trim();
-    const rawFallbacks = res[STORAGE_KEYS.SETTINGS_GEMINI_FALLBACK_MODELS];
-    const fallbackModels = Array.isArray(rawFallbacks) ? rawFallbacks : ["gemini-2.5-flash-lite"];
+    const primaryModel = migrateDeprecatedModelId(
+      res[STORAGE_KEYS.SETTINGS_GEMINI_MODEL]
+    );
+    const fallbackModels = migrateDeprecatedFallbackModels(
+      res[STORAGE_KEYS.SETTINGS_GEMINI_FALLBACK_MODELS],
+      primaryModel
+    );
     const braveApiKey = String(res[STORAGE_KEYS.SETTINGS_BRAVE_KEY] || "").trim();
     const useDecisionFastPath = res[STORAGE_KEYS.SETTINGS_USE_DECISION_FAST_PATH] !== false;
     const rawThreshold = res[STORAGE_KEYS.SETTINGS_DECISION_THRESHOLD];
@@ -1089,7 +1129,7 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
       }
     }
     if (modelsToTry.length === 0) {
-      modelsToTry.push("gemini-2.5-flash");
+      modelsToTry.push(DEFAULT_GENERATIVE_MODEL);
     }
     let lastError = "UNKNOWN_ERROR";
     for (let idx = 0; idx < modelsToTry.length; idx++) {
@@ -1107,10 +1147,13 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
       let response = null;
       let fetchError = null;
       try {
-        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModelName)}:generateContent?key=${encodeURIComponent(geminiApiKey)}`;
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModelName)}:generateContent`;
         response = await fetch(endpoint, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": geminiApiKey
+          },
           body: JSON.stringify({
             system_instruction: {
               parts: [{ text: TAXONOMY_SYSTEM_PROMPT }]

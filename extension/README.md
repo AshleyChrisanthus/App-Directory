@@ -82,7 +82,7 @@ The Companion extension includes an automated **AI Website Taxonomy Classifier**
 5. Click **Save Settings**.
 
 ### 🏷️ How Automated Tagging Works
-* **Two-Stage AI Classification:** Whenever you open the modal on a new webpage, the extension extracts the page's headings, meta tags, schema.org data, and visible text. Stage 1 scores existing categories via `gemini-decision-1` and only routes to Stage 2 generative Gemini models (with optional fallback models) when a new category is needed.
+* **Two-Stage AI Classification:** Whenever you open the modal on a new webpage, the extension extracts the page's headings, meta tags, schema.org data, and visible text. Stage 1 scores existing categories via `gemini-decision-2` and only routes to Stage 2 generative Gemini models (with optional fallback models) when a new category is needed.
 * **Method Attribution Badge:**
   - `✨ AI: Direct DOM`: Inferred directly from the live page text and metadata.
   - `🔍 AI: Brave Search`: Grounded via Brave Search (for sparse landing pages or when forced).

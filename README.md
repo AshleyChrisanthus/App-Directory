@@ -38,8 +38,8 @@
 
 ### Two-Stage AI Taxonomy Classifier (Optional BYOK)
 - **Bring Your Own Key (Google Gemini):** Configure your own Google AI Studio key locally in the browser to automatically classify saved webpages against your existing category taxonomy.
-- **Stage 1 Fast Path (`gemini-decision-1`):** Evaluates all existing categories plus a `needs_new_tag` routing predicate in a single fast forward pass.
-- **Stage 2 Generative Fallback:** Routes to configurable generative Gemini models (default `gemini-2.5-flash` with a customizable fallback chain) only when a new category needs to be proposed.
+- **Stage 1 Fast Path (`gemini-decision-2`):** Evaluates all existing categories plus a `needs_new_tag` routing predicate in a single fast forward pass.
+- **Stage 2 Generative Fallback:** Routes to configurable generative Gemini models (default `gemini-3.5-flash-lite` with a customizable fallback chain) only when a new category needs to be proposed.
 - **Web Search Grounding & Duplicate Guard:** Optional **Brave Search API** grounding for sparse or auth-walled pages, plus exact-URL duplicate detection to avoid wasting AI quota.
 
 ### Companion Chrome Extension (Manifest V3)
@@ -122,7 +122,7 @@ App Directory includes a zero-knowledge reference worker in [`server/cloudflare-
 
 ### 2. AI Auto-Tagging (Google Gemini & Brave Search)
 1. Open **Settings** in App Directory (or click the **⚙️** icon inside the extension modal).
-2. Enter your [Google AI Studio](https://aistudio.google.com/app/apikey) API key, choose your preferred generative fallback models, and optionally toggle the `gemini-decision-1` fast-path.
+2. Enter your [Google AI Studio](https://aistudio.google.com/app/apikey) API key, choose your preferred generative fallback models, and optionally toggle the `gemini-decision-2` fast-path.
 3. *(Optional)* Add a [Brave Search API](https://brave.com/search/api/) key to ground classification on sparse or auth-walled webpages.
 
 ---
