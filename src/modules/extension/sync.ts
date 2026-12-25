@@ -2,7 +2,8 @@ import type { BookmarkEntry } from '../../types';
 import { state } from '../../core/state';
 import { saveEntries, migrateEntry } from '../../core/storage';
 import { getAllCategories } from '../categories/manager';
-import { showToast, ensureProtocol } from '../../utils/dom';
+import { postSameWindowMessage, sanitizeHttpUrl } from '../../extension/pageUtils';
+import { showToast } from '../../utils/dom';
 import { syncSettingsFromExtension } from '../settings/manager';
 import { getEntryFolderIds } from '../../utils/collections';
 
@@ -52,9 +53,9 @@ export function initExtensionSync(onDataChanged: () => void): void {
   isExtensionSyncInitialized = true;
 
   const broadcastState = (): void => {
-    if (typeof window === 'undefined' || typeof window.postMessage !== 'function') return;
+    if (typeof window === 'undefined') return;
     try {
-      window.postMessage({
+      postSameWindowMessage({
         type: 'APP_DIRECTORY_SYNC_RESPONSE',
         folders: (state.folders || []).map(f => ({
           id: f.id,
@@ -77,36 +78,35 @@ export function initExtensionSync(onDataChanged: () => void): void {
             hiddenFromMain: Boolean(e.hiddenFromMain),
             dateAdded: e.dateAdded,
             description: e.description || '',
-            visitCount: e.visitCount || 0,
+            visitCount: typeof e.visitCount === 'number' && Number.isFinite(e.visitCount) ? Math.max(0, Math.floor(e.visitCount)) : 0,
             isFavorite: !!e.isFavorite
           };
         })
-      }, '*');
+      });
     } catch (_) {}
   };
 
-  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-    window.addEventListener('message', async (event: MessageEvent) => {
-    if (!event.data || typeof event.data !== 'object') return;
+  const handleSyncPayload = async (data: any): Promise<void> => {
+    if (!data || typeof data !== 'object') return;
 
-    const { type, entry, entries } = event.data;
+    const { type, entry, entries } = data;
 
     if (type === 'APP_DIRECTORY_PING' || type === 'APP_DIRECTORY_GET_STATE') {
       broadcastState();
-    } else if (type === 'APP_DIRECTORY_EXTENSION_SETTINGS' && event.data.settings) {
-      syncSettingsFromExtension(event.data.settings);
+    } else if (type === 'APP_DIRECTORY_EXTENSION_SETTINGS' && data.settings) {
+      syncSettingsFromExtension(data.settings);
     } else if (type === 'APP_DIRECTORY_NEW_BOOKMARK' && entry) {
-      const migrated = migrateEntry(entry);
+      const safeUrl = sanitizeHttpUrl(entry.url);
+      if (!safeUrl) return;
+      const migrated = migrateEntry({ ...entry, url: safeUrl });
       if (!migrated) return;
 
       const dedupeKey = migrated.id || migrated.url;
       if (dedupeKey && isDuplicateBookmark(dedupeKey)) {
-        if (typeof window !== 'undefined' && typeof window.postMessage === 'function') {
-          window.postMessage({
-            type: 'APP_DIRECTORY_SAVE_SUCCESS',
-            id: migrated.id
-          }, '*');
-        }
+        postSameWindowMessage({
+          type: 'APP_DIRECTORY_SAVE_SUCCESS',
+          id: migrated.id
+        });
         return;
       }
 
@@ -123,12 +123,10 @@ export function initExtensionSync(onDataChanged: () => void): void {
       }
       showToast(`Added "${migrated.name}" from extension!`);
 
-      if (typeof window !== 'undefined' && typeof window.postMessage === 'function') {
-        window.postMessage({
-          type: 'APP_DIRECTORY_SAVE_SUCCESS',
-          id: migrated.id
-        }, '*');
-      }
+      postSameWindowMessage({
+        type: 'APP_DIRECTORY_SAVE_SUCCESS',
+        id: migrated.id
+      });
     } else if (type === 'APP_DIRECTORY_INGEST_PENDING' && Array.isArray(entries) && entries.length > 0) {
       let addedCount = 0;
       let updatedCount = 0;
@@ -143,13 +141,14 @@ export function initExtensionSync(onDataChanged: () => void): void {
 
         if (op === 'update') {
           if (!cleanRaw.id || !cleanRaw.url) continue;
-          const dedupeKey = `update:${cleanRaw.id}:${cleanRaw.dateModified || cleanRaw.url}`;
+          const nextUrl = sanitizeHttpUrl(String(cleanRaw.url).trim());
+          if (!nextUrl) continue;
+          const dedupeKey = `update:${cleanRaw.id}:${cleanRaw.dateModified || nextUrl}`;
           if (isDuplicateBookmark(dedupeKey)) {
             continue;
           }
           const match = state.entries.find(e => e.id === cleanRaw.id);
           if (match) {
-            const nextUrl = ensureProtocol(String(cleanRaw.url).trim()) || String(cleanRaw.url).trim();
             match.url = nextUrl;
             if (typeof cleanRaw.name === 'string' && cleanRaw.name.trim()) {
               match.name = cleanRaw.name.trim();
@@ -170,7 +169,9 @@ export function initExtensionSync(onDataChanged: () => void): void {
           continue;
         }
 
-        const item = migrateEntry(cleanRaw);
+        const safeUrl = sanitizeHttpUrl(cleanRaw.url);
+        if (!safeUrl) continue;
+        const item = migrateEntry({ ...cleanRaw, url: safeUrl });
         if (!item) continue;
         const dedupeKey = item.id || item.url;
         if (dedupeKey && isDuplicateBookmark(`create:${dedupeKey}`)) {
@@ -202,16 +203,15 @@ export function initExtensionSync(onDataChanged: () => void): void {
         }
       }
 
-      if (typeof window !== 'undefined' && typeof window.postMessage === 'function') {
-        window.postMessage({
-          type: 'APP_DIRECTORY_INGEST_SUCCESS',
-          entryIds: entries.map((e: any) => e.id).filter(Boolean)
-        }, '*');
-      }
-    } else if (type === 'APP_DIRECTORY_RECORD_VISIT' && (event.data.id || event.data.url)) {
-      const match = state.entries.find(e => (event.data.id && e.id === event.data.id) || (event.data.url && e.url === event.data.url));
+      postSameWindowMessage({
+        type: 'APP_DIRECTORY_INGEST_SUCCESS',
+        entryIds: entries.map((e: any) => e.id).filter(Boolean)
+      });
+    } else if (type === 'APP_DIRECTORY_RECORD_VISIT' && (data.id || data.url)) {
+      const match = state.entries.find(e => (data.id && e.id === data.id) || (data.url && e.url === data.url));
       if (match) {
-        match.visitCount = (match.visitCount || 0) + 1;
+        const currentVisits = typeof match.visitCount === 'number' && Number.isFinite(match.visitCount) ? Math.max(0, Math.floor(match.visitCount)) : 0;
+        match.visitCount = currentVisits + 1;
         match.lastVisited = new Date().toISOString();
         await saveEntries(state.entries);
         if (currentOnDataChanged) {
@@ -219,7 +219,22 @@ export function initExtensionSync(onDataChanged: () => void): void {
         }
       }
     }
-  });
+  };
+
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('message', (event: MessageEvent) => {
+      if (event.source !== window) return;
+      if (window.location.protocol === 'file:') return;
+      if (!window.location.origin || window.location.origin === 'null') return;
+      if (event.origin !== window.location.origin) return;
+      void handleSyncPayload(event.data);
+    });
+
+    if (window.location.protocol === 'file:') {
+      window.addEventListener('app-directory-bridge-message', (event: Event) => {
+        void handleSyncPayload((event as CustomEvent).detail);
+      });
+    }
   }
 
   // Announce readiness so the bridge knows App Directory is active

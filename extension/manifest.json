@@ -26,18 +26,19 @@
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
   "background": {
     "service_worker": "dist/background.js"
   },
   "content_scripts": [
     {
       "matches": [
-        "file://*/*index.html*",
+        "https://smooth-harbor-jsy6.here.now/*",
         "file://*/*App%20Directory/*",
-        "file://*/*app-directory/*",
-        "http://localhost/*",
-        "http://127.0.0.1/*",
-        "https://smooth-harbor-jsy6.here.now/*"
+        "file://*/*app-directory/*"
       ],
       "js": ["dist/bridge.js"],
       "run_at": "document_idle"
@@ -49,12 +50,9 @@
         "file://*/*"
       ],
       "exclude_matches": [
-        "file://*/*index.html*",
+        "https://smooth-harbor-jsy6.here.now/*",
         "file://*/*App%20Directory/*",
-        "file://*/*app-directory/*",
-        "http://localhost/*",
-        "http://127.0.0.1/*",
-        "https://smooth-harbor-jsy6.here.now/*"
+        "file://*/*app-directory/*"
       ],
       "js": ["dist/content.js"],
       "run_at": "document_idle"

@@ -150,6 +150,20 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
     return [];
   }
 
+  // src/extension/pageUtils.ts
+  var CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/;
+  function isSafeHttpUrl(url) {
+    if (typeof url !== "string") return false;
+    const trimmed = url.trim();
+    if (!trimmed || CONTROL_CHAR_REGEX.test(trimmed)) return false;
+    try {
+      const parsed = new URL(trimmed);
+      return parsed.protocol === "http:" || parsed.protocol === "https:";
+    } catch {
+      return false;
+    }
+  }
+
   // src/extension/decisions.ts
   var GEMINI_DECISION_MODEL = "gemini-decision-2";
   var DEFAULT_GENERATIVE_MODEL = "gemini-3.5-flash-lite";
@@ -442,12 +456,43 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
   }
   function isAppDirectoryTab(url, title) {
     if (!url) return false;
-    const u = url.toLowerCase();
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch {
+      return false;
+    }
     const t = (title || "").toLowerCase();
-    const isFile = u.startsWith("file://") && (u.includes("app%20directory") || u.includes("app-directory") || u.endsWith("index.html") || t.includes("app directory"));
-    const isLocalhost = (u.includes("localhost:") || u.includes("127.0.0.1:")) && (t.includes("app directory") || u.includes("index.html"));
-    const isHosted = u.includes("smooth-harbor-jsy6.here.now");
-    return isFile || isLocalhost || isHosted;
+    const lowerPath = parsed.pathname.toLowerCase();
+    if (parsed.protocol === "https:" && parsed.hostname === "smooth-harbor-jsy6.here.now") {
+      return true;
+    }
+    if ((parsed.protocol === "http:" || parsed.protocol === "https:") && (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1") && t.includes("app directory")) {
+      return true;
+    }
+    if (parsed.protocol === "file:" && (lowerPath.includes("app%20directory") || lowerPath.includes("app-directory") || lowerPath.endsWith("/index.html") && t.includes("app directory"))) {
+      return true;
+    }
+    return false;
+  }
+  function isSameExtensionSender(sender) {
+    return Boolean(sender && sender.id && sender.id === chrome.runtime.id);
+  }
+  function isExtensionPageSender(sender) {
+    if (!isSameExtensionSender(sender)) return false;
+    const senderUrl = sender?.url || "";
+    if (!senderUrl) return false;
+    try {
+      const extBase = chrome.runtime.getURL("");
+      return Boolean(extBase && senderUrl.startsWith(extBase));
+    } catch {
+      return false;
+    }
+  }
+  function isTrustedAppDirectorySender(sender) {
+    if (!isSameExtensionSender(sender)) return false;
+    if (isExtensionPageSender(sender)) return true;
+    return isAppDirectoryTab(sender?.url || sender?.tab?.url, sender?.tab?.title);
   }
   chrome.runtime.onInstalled.addListener(async () => {
     try {
@@ -540,10 +585,49 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
       triggerPaletteOnActiveTab();
     }
   });
-  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (!message || typeof message !== "object") return false;
     const safeSendResponse = createSafeSendResponse(sendResponse);
+    if (!isSameExtensionSender(sender)) {
+      safeSendResponse({ success: false, error: "UNAUTHORIZED_SENDER" });
+      return false;
+    }
     switch (message.type) {
+      case "OPEN_OPTIONS_PAGE": {
+        try {
+          chrome.runtime.openOptionsPage();
+          safeSendResponse({ success: true });
+        } catch (err) {
+          safeSendResponse({ success: false, error: err?.message || "Failed to open options page" });
+        }
+        return false;
+      }
+      case "GET_AI_STATUS": {
+        (async () => {
+          try {
+            const res = await chrome.storage.local.get([
+              STORAGE_KEYS.SETTINGS_GEMINI_KEY,
+              STORAGE_KEYS.SETTINGS_BRAVE_KEY,
+              STORAGE_KEYS.SETTINGS_AUTO_CLASSIFY,
+              STORAGE_KEYS.SETTINGS_USE_DECISION_FAST_PATH
+            ]);
+            safeSendResponse({
+              hasGeminiApiKey: Boolean(String(res[STORAGE_KEYS.SETTINGS_GEMINI_KEY] || "").trim()),
+              hasBraveApiKey: Boolean(String(res[STORAGE_KEYS.SETTINGS_BRAVE_KEY] || "").trim()),
+              autoClassify: res[STORAGE_KEYS.SETTINGS_AUTO_CLASSIFY] !== false,
+              useDecisionFastPath: res[STORAGE_KEYS.SETTINGS_USE_DECISION_FAST_PATH] !== false
+            });
+          } catch (err) {
+            safeSendResponse({
+              hasGeminiApiKey: false,
+              hasBraveApiKey: false,
+              autoClassify: true,
+              useDecisionFastPath: true
+            });
+          }
+        })();
+        return true;
+      }
       case "GET_APP_DIRECTORY_STATE": {
         (async () => {
           try {
@@ -570,6 +654,10 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
         return true;
       }
       case "CACHE_APP_DIRECTORY_STATE": {
+        if (!isTrustedAppDirectorySender(sender)) {
+          safeSendResponse({ success: false, error: "UNAUTHORIZED_SENDER" });
+          return false;
+        }
         (async () => {
           try {
             const toSet = {
@@ -594,6 +682,10 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
         return true;
       }
       case "GET_SETTINGS": {
+        if (!isExtensionPageSender(sender) && !isTrustedAppDirectorySender(sender)) {
+          safeSendResponse({ success: false, error: "UNAUTHORIZED_SENDER" });
+          return false;
+        }
         (async () => {
           try {
             const res = await chrome.storage.local.get([
@@ -640,6 +732,10 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
         return true;
       }
       case "SAVE_SETTINGS": {
+        if (!isExtensionPageSender(sender) && !isTrustedAppDirectorySender(sender)) {
+          safeSendResponse({ success: false, error: "UNAUTHORIZED_SENDER" });
+          return false;
+        }
         (async () => {
           try {
             const s = message.settings || {};
@@ -678,6 +774,10 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
         return true;
       }
       case "GET_PENDING_BOOKMARKS": {
+        if (!isTrustedAppDirectorySender(sender)) {
+          safeSendResponse({ success: false, error: "UNAUTHORIZED_SENDER" });
+          return false;
+        }
         const origin = typeof message.origin === "string" ? message.origin : "";
         (async () => {
           try {
@@ -710,6 +810,10 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
         return true;
       }
       case "MARK_PENDING_INGESTED": {
+        if (!isTrustedAppDirectorySender(sender)) {
+          safeSendResponse({ success: false, error: "UNAUTHORIZED_SENDER" });
+          return false;
+        }
         const origin = typeof message.origin === "string" ? message.origin : "";
         const entryIds = Array.isArray(message.entryIds) ? message.entryIds : [];
         (async () => {
@@ -750,6 +854,10 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
         return true;
       }
       case "CLEAR_PENDING_BOOKMARKS": {
+        if (!isTrustedAppDirectorySender(sender)) {
+          safeSendResponse({ success: false, error: "UNAUTHORIZED_SENDER" });
+          return false;
+        }
         (async () => {
           try {
             await chrome.storage.local.set({ [STORAGE_KEYS.PENDING_BOOKMARKS]: [] });
@@ -767,6 +875,10 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
             const entry = message.entry;
             if (!entry) {
               safeSendResponse({ success: false, error: "No entry provided" });
+              return;
+            }
+            if (!isSafeHttpUrl(entry.url)) {
+              safeSendResponse({ success: false, error: "Unsupported URL scheme" });
               return;
             }
             const pendingCount = await enqueuePendingItem("create", entry);
@@ -854,6 +966,10 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
               safeSendResponse({ success: false, error: "Invalid bookmark update payload" });
               return;
             }
+            if (!isSafeHttpUrl(update.url)) {
+              safeSendResponse({ success: false, error: "Unsupported URL scheme" });
+              return;
+            }
             const pendingCount = await enqueuePendingItem("update", update, true);
             try {
               const entRes = await chrome.storage.local.get([STORAGE_KEYS.CACHED_ENTRIES]);
@@ -908,11 +1024,15 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
         return true;
       }
       case "OPEN_BOOKMARK_URL": {
-        const url = typeof message.url === "string" ? message.url : "";
+        const url = typeof message.url === "string" ? message.url.trim() : "";
         const mode = message.mode;
         const id = typeof message.id === "string" ? message.id : "";
         if (!url) {
           safeSendResponse({ success: false, error: "No URL provided" });
+          return false;
+        }
+        if (!isSafeHttpUrl(url)) {
+          safeSendResponse({ success: false, error: "Unsupported URL scheme" });
           return false;
         }
         (async () => {
@@ -948,7 +1068,7 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
           } catch (_) {
           }
         })();
-        const senderTab = _sender.tab;
+        const senderTab = sender.tab;
         if (mode === "current") {
           if (senderTab && typeof senderTab.id === "number") {
             chrome.tabs.update(senderTab.id, { url });
@@ -976,6 +1096,13 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
     }
   });
   chrome.runtime.onConnect.addListener((port) => {
+    if (!isSameExtensionSender(port.sender)) {
+      try {
+        port.disconnect();
+      } catch (_) {
+      }
+      return;
+    }
     if (port.name === "ad-classify") {
       port.onMessage.addListener(async (msg) => {
         if (!msg || msg.type !== "START_CLASSIFY") return;

@@ -6,7 +6,7 @@
   "scripts": {
     "build": "node scripts/build.js",
     "build:clean": "node scripts/build.js --no-env",
-    "build:extension": "esbuild src/extension/background.ts src/extension/content.ts src/extension/bridge.ts --bundle --outdir=extension/dist --target=chrome100 --loader:.css=text --sourcemap",
+    "build:extension": "esbuild src/extension/background.ts src/extension/content.ts src/extension/bridge.ts src/extension/options.ts --bundle --outdir=extension/dist --target=chrome100 --loader:.css=text --sourcemap",
     "build:all": "npm run build && npm run build:extension",
     "typecheck": "tsc --noEmit",
     "watch": "node scripts/build.js --watch",

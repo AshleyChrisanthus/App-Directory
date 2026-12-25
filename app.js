@@ -5136,6 +5136,45 @@
     }
   }
 
+  // src/extension/pageUtils.ts
+  var CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/;
+  var EXPLICIT_SCHEME_REGEX = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+  function sanitizeHttpUrl(url) {
+    if (typeof url !== "string") return null;
+    const trimmed = url.trim();
+    if (!trimmed || CONTROL_CHAR_REGEX.test(trimmed)) return null;
+    if (EXPLICIT_SCHEME_REGEX.test(trimmed)) {
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+          return parsed.href;
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    }
+    try {
+      const parsed = new URL("https://" + trimmed);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        return parsed.href;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+  function postSameWindowMessage(payload) {
+    if (typeof window === "undefined") return;
+    if (window.location.protocol === "file:") {
+      window.dispatchEvent(new CustomEvent("app-directory-bridge-message", { detail: payload }));
+      return;
+    }
+    if (typeof window.postMessage === "function" && window.location.origin && window.location.origin !== "null") {
+      window.postMessage(payload, window.location.origin);
+    }
+  }
+
   // src/modules/settings/manager.ts
   var SETTINGS_STORAGE_KEY = "appDirectory_global_settings";
   var currentSettings = loadStoredSettings();
@@ -5176,28 +5215,24 @@
     return { ...currentSettings };
   }
   function broadcastSettingsToExtension(settings) {
-    if (typeof window !== "undefined" && typeof window.postMessage === "function") {
-      window.postMessage({
-        type: "APP_DIRECTORY_SAVE_SETTINGS",
-        settings: {
-          geminiApiKey: settings.geminiApiKey,
-          geminiModel: settings.geminiModel,
-          geminiFallbackModels: settings.geminiFallbackModels,
-          discoveredModels: settings.discoveredModels,
-          braveApiKey: settings.braveApiKey,
-          autoClassify: settings.autoClassify,
-          useDecisionFastPath: settings.useDecisionFastPath,
-          decisionConfidenceThreshold: settings.decisionConfidenceThreshold
-        }
-      }, "*");
-    }
+    postSameWindowMessage({
+      type: "APP_DIRECTORY_SAVE_SETTINGS",
+      settings: {
+        geminiApiKey: settings.geminiApiKey,
+        geminiModel: settings.geminiModel,
+        geminiFallbackModels: settings.geminiFallbackModels,
+        discoveredModels: settings.discoveredModels,
+        braveApiKey: settings.braveApiKey,
+        autoClassify: settings.autoClassify,
+        useDecisionFastPath: settings.useDecisionFastPath,
+        decisionConfidenceThreshold: settings.decisionConfidenceThreshold
+      }
+    });
   }
   function requestExtensionSettings() {
-    if (typeof window !== "undefined" && typeof window.postMessage === "function") {
-      window.postMessage({
-        type: "APP_DIRECTORY_REQUEST_SETTINGS"
-      }, "*");
-    }
+    postSameWindowMessage({
+      type: "APP_DIRECTORY_REQUEST_SETTINGS"
+    });
   }
   function syncSettingsFromExtension(extSettings) {
     if (!extSettings || typeof extSettings !== "object") return;
@@ -8948,9 +8983,9 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
     }
     isExtensionSyncInitialized = true;
     const broadcastState = () => {
-      if (typeof window === "undefined" || typeof window.postMessage !== "function") return;
+      if (typeof window === "undefined") return;
       try {
-        window.postMessage({
+        postSameWindowMessage({
           type: "APP_DIRECTORY_SYNC_RESPONSE",
           folders: (state.folders || []).map((f) => ({
             id: f.id,
@@ -8973,138 +9008,150 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
               hiddenFromMain: Boolean(e.hiddenFromMain),
               dateAdded: e.dateAdded,
               description: e.description || "",
-              visitCount: e.visitCount || 0,
+              visitCount: typeof e.visitCount === "number" && Number.isFinite(e.visitCount) ? Math.max(0, Math.floor(e.visitCount)) : 0,
               isFavorite: !!e.isFavorite
             };
           })
-        }, "*");
+        });
       } catch (_) {
       }
     };
-    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-      window.addEventListener("message", async (event) => {
-        if (!event.data || typeof event.data !== "object") return;
-        const { type, entry, entries } = event.data;
-        if (type === "APP_DIRECTORY_PING" || type === "APP_DIRECTORY_GET_STATE") {
-          broadcastState();
-        } else if (type === "APP_DIRECTORY_EXTENSION_SETTINGS" && event.data.settings) {
-          syncSettingsFromExtension(event.data.settings);
-        } else if (type === "APP_DIRECTORY_NEW_BOOKMARK" && entry) {
-          const migrated = migrateEntry(entry);
-          if (!migrated) return;
-          const dedupeKey = migrated.id || migrated.url;
-          if (dedupeKey && isDuplicateBookmark(dedupeKey)) {
-            if (typeof window !== "undefined" && typeof window.postMessage === "function") {
-              window.postMessage({
-                type: "APP_DIRECTORY_SAVE_SUCCESS",
-                id: migrated.id
-              }, "*");
+    const handleSyncPayload = async (data) => {
+      if (!data || typeof data !== "object") return;
+      const { type, entry, entries } = data;
+      if (type === "APP_DIRECTORY_PING" || type === "APP_DIRECTORY_GET_STATE") {
+        broadcastState();
+      } else if (type === "APP_DIRECTORY_EXTENSION_SETTINGS" && data.settings) {
+        syncSettingsFromExtension(data.settings);
+      } else if (type === "APP_DIRECTORY_NEW_BOOKMARK" && entry) {
+        const safeUrl = sanitizeHttpUrl(entry.url);
+        if (!safeUrl) return;
+        const migrated = migrateEntry({ ...entry, url: safeUrl });
+        if (!migrated) return;
+        const dedupeKey = migrated.id || migrated.url;
+        if (dedupeKey && isDuplicateBookmark(dedupeKey)) {
+          postSameWindowMessage({
+            type: "APP_DIRECTORY_SAVE_SUCCESS",
+            id: migrated.id
+          });
+          return;
+        }
+        const existingIdx = state.entries.findIndex((e) => e.id === migrated.id || e.url === migrated.url);
+        if (existingIdx !== -1) {
+          state.entries[existingIdx] = migrated;
+        } else {
+          state.entries.unshift(migrated);
+        }
+        await saveEntries(state.entries);
+        if (currentOnDataChanged) {
+          currentOnDataChanged();
+        }
+        showToast(`Added "${migrated.name}" from extension!`);
+        postSameWindowMessage({
+          type: "APP_DIRECTORY_SAVE_SUCCESS",
+          id: migrated.id
+        });
+      } else if (type === "APP_DIRECTORY_INGEST_PENDING" && Array.isArray(entries) && entries.length > 0) {
+        let addedCount = 0;
+        let updatedCount = 0;
+        let lastAddedName = "";
+        let lastUpdatedName = "";
+        for (const raw of entries) {
+          if (!raw || typeof raw !== "object") continue;
+          const op = raw.__pendingOp === "update" ? "update" : "create";
+          const cleanRaw = { ...raw };
+          delete cleanRaw.__pendingOp;
+          if (op === "update") {
+            if (!cleanRaw.id || !cleanRaw.url) continue;
+            const nextUrl = sanitizeHttpUrl(String(cleanRaw.url).trim());
+            if (!nextUrl) continue;
+            const dedupeKey2 = `update:${cleanRaw.id}:${cleanRaw.dateModified || nextUrl}`;
+            if (isDuplicateBookmark(dedupeKey2)) {
+              continue;
             }
-            return;
+            const match = state.entries.find((e) => e.id === cleanRaw.id);
+            if (match) {
+              match.url = nextUrl;
+              if (typeof cleanRaw.name === "string" && cleanRaw.name.trim()) {
+                match.name = cleanRaw.name.trim();
+              }
+              if (typeof cleanRaw.description === "string") {
+                match.description = cleanRaw.description;
+              }
+              if ("iconUrl" in cleanRaw && cleanRaw.iconUrl) {
+                match.iconUrl = cleanRaw.iconUrl;
+                delete match.icon;
+                match.customIcon = false;
+              }
+              match.dateModified = cleanRaw.dateModified || (/* @__PURE__ */ new Date()).toISOString();
+              delete match.health;
+              updatedCount++;
+              lastUpdatedName = match.name;
+            }
+            continue;
           }
-          const existingIdx = state.entries.findIndex((e) => e.id === migrated.id || e.url === migrated.url);
-          if (existingIdx !== -1) {
-            state.entries[existingIdx] = migrated;
-          } else {
-            state.entries.unshift(migrated);
+          const safeUrl = sanitizeHttpUrl(cleanRaw.url);
+          if (!safeUrl) continue;
+          const item = migrateEntry({ ...cleanRaw, url: safeUrl });
+          if (!item) continue;
+          const dedupeKey = item.id || item.url;
+          if (dedupeKey && isDuplicateBookmark(`create:${dedupeKey}`)) {
+            continue;
           }
+          const exists = state.entries.some((e) => e.id === item.id || e.url === item.url);
+          if (!exists) {
+            state.entries.unshift(item);
+            addedCount++;
+            lastAddedName = item.name;
+          }
+        }
+        if (addedCount > 0 || updatedCount > 0) {
           await saveEntries(state.entries);
           if (currentOnDataChanged) {
             currentOnDataChanged();
           }
-          showToast(`Added "${migrated.name}" from extension!`);
-          if (typeof window !== "undefined" && typeof window.postMessage === "function") {
-            window.postMessage({
-              type: "APP_DIRECTORY_SAVE_SUCCESS",
-              id: migrated.id
-            }, "*");
-          }
-        } else if (type === "APP_DIRECTORY_INGEST_PENDING" && Array.isArray(entries) && entries.length > 0) {
-          let addedCount = 0;
-          let updatedCount = 0;
-          let lastAddedName = "";
-          let lastUpdatedName = "";
-          for (const raw of entries) {
-            if (!raw || typeof raw !== "object") continue;
-            const op = raw.__pendingOp === "update" ? "update" : "create";
-            const cleanRaw = { ...raw };
-            delete cleanRaw.__pendingOp;
-            if (op === "update") {
-              if (!cleanRaw.id || !cleanRaw.url) continue;
-              const dedupeKey2 = `update:${cleanRaw.id}:${cleanRaw.dateModified || cleanRaw.url}`;
-              if (isDuplicateBookmark(dedupeKey2)) {
-                continue;
-              }
-              const match = state.entries.find((e) => e.id === cleanRaw.id);
-              if (match) {
-                const nextUrl = ensureProtocol(String(cleanRaw.url).trim()) || String(cleanRaw.url).trim();
-                match.url = nextUrl;
-                if (typeof cleanRaw.name === "string" && cleanRaw.name.trim()) {
-                  match.name = cleanRaw.name.trim();
-                }
-                if (typeof cleanRaw.description === "string") {
-                  match.description = cleanRaw.description;
-                }
-                if ("iconUrl" in cleanRaw && cleanRaw.iconUrl) {
-                  match.iconUrl = cleanRaw.iconUrl;
-                  delete match.icon;
-                  match.customIcon = false;
-                }
-                match.dateModified = cleanRaw.dateModified || (/* @__PURE__ */ new Date()).toISOString();
-                delete match.health;
-                updatedCount++;
-                lastUpdatedName = match.name;
-              }
-              continue;
-            }
-            const item = migrateEntry(cleanRaw);
-            if (!item) continue;
-            const dedupeKey = item.id || item.url;
-            if (dedupeKey && isDuplicateBookmark(`create:${dedupeKey}`)) {
-              continue;
-            }
-            const exists = state.entries.some((e) => e.id === item.id || e.url === item.url);
-            if (!exists) {
-              state.entries.unshift(item);
-              addedCount++;
-              lastAddedName = item.name;
-            }
-          }
-          if (addedCount > 0 || updatedCount > 0) {
-            await saveEntries(state.entries);
-            if (currentOnDataChanged) {
-              currentOnDataChanged();
-            }
-            if (addedCount > 0 && updatedCount > 0) {
-              showToast(`Synced ${addedCount} new & ${updatedCount} updated bookmark${updatedCount !== 1 ? "s" : ""} from extension!`);
-            } else if (updatedCount === 1 && lastUpdatedName) {
-              showToast(`Updated "${lastUpdatedName}" link from extension!`);
-            } else if (updatedCount > 1) {
-              showToast(`Updated ${updatedCount} bookmarks from extension!`);
-            } else if (addedCount === 1 && lastAddedName) {
-              showToast(`Added "${lastAddedName}" from extension!`);
-            } else {
-              showToast(`Imported ${addedCount} bookmarks from extension!`);
-            }
-          }
-          if (typeof window !== "undefined" && typeof window.postMessage === "function") {
-            window.postMessage({
-              type: "APP_DIRECTORY_INGEST_SUCCESS",
-              entryIds: entries.map((e) => e.id).filter(Boolean)
-            }, "*");
-          }
-        } else if (type === "APP_DIRECTORY_RECORD_VISIT" && (event.data.id || event.data.url)) {
-          const match = state.entries.find((e) => event.data.id && e.id === event.data.id || event.data.url && e.url === event.data.url);
-          if (match) {
-            match.visitCount = (match.visitCount || 0) + 1;
-            match.lastVisited = (/* @__PURE__ */ new Date()).toISOString();
-            await saveEntries(state.entries);
-            if (currentOnDataChanged) {
-              currentOnDataChanged();
-            }
+          if (addedCount > 0 && updatedCount > 0) {
+            showToast(`Synced ${addedCount} new & ${updatedCount} updated bookmark${updatedCount !== 1 ? "s" : ""} from extension!`);
+          } else if (updatedCount === 1 && lastUpdatedName) {
+            showToast(`Updated "${lastUpdatedName}" link from extension!`);
+          } else if (updatedCount > 1) {
+            showToast(`Updated ${updatedCount} bookmarks from extension!`);
+          } else if (addedCount === 1 && lastAddedName) {
+            showToast(`Added "${lastAddedName}" from extension!`);
+          } else {
+            showToast(`Imported ${addedCount} bookmarks from extension!`);
           }
         }
+        postSameWindowMessage({
+          type: "APP_DIRECTORY_INGEST_SUCCESS",
+          entryIds: entries.map((e) => e.id).filter(Boolean)
+        });
+      } else if (type === "APP_DIRECTORY_RECORD_VISIT" && (data.id || data.url)) {
+        const match = state.entries.find((e) => data.id && e.id === data.id || data.url && e.url === data.url);
+        if (match) {
+          const currentVisits = typeof match.visitCount === "number" && Number.isFinite(match.visitCount) ? Math.max(0, Math.floor(match.visitCount)) : 0;
+          match.visitCount = currentVisits + 1;
+          match.lastVisited = (/* @__PURE__ */ new Date()).toISOString();
+          await saveEntries(state.entries);
+          if (currentOnDataChanged) {
+            currentOnDataChanged();
+          }
+        }
+      }
+    };
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("message", (event) => {
+        if (event.source !== window) return;
+        if (window.location.protocol === "file:") return;
+        if (!window.location.origin || window.location.origin === "null") return;
+        if (event.origin !== window.location.origin) return;
+        void handleSyncPayload(event.data);
       });
+      if (window.location.protocol === "file:") {
+        window.addEventListener("app-directory-bridge-message", (event) => {
+          void handleSyncPayload(event.detail);
+        });
+      }
     }
     setTimeout(broadcastState, 200);
     if (typeof document !== "undefined" && typeof document.addEventListener === "function") {

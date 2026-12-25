@@ -7,6 +7,7 @@ import {
 } from '../../extension/decisions';
 import { fetchAvailableModels } from './discovery';
 import { showToast } from '../../utils/dom';
+import { postSameWindowMessage } from '../../extension/pageUtils';
 
 const SETTINGS_STORAGE_KEY = 'appDirectory_global_settings';
 
@@ -60,29 +61,25 @@ export function updateSettings(partial: Partial<AppGlobalSettings>): AppGlobalSe
 }
 
 export function broadcastSettingsToExtension(settings: AppGlobalSettings): void {
-  if (typeof window !== 'undefined' && typeof window.postMessage === 'function') {
-    window.postMessage({
-      type: 'APP_DIRECTORY_SAVE_SETTINGS',
-      settings: {
-        geminiApiKey: settings.geminiApiKey,
-        geminiModel: settings.geminiModel,
-        geminiFallbackModels: settings.geminiFallbackModels,
-        discoveredModels: settings.discoveredModels,
-        braveApiKey: settings.braveApiKey,
-        autoClassify: settings.autoClassify,
-        useDecisionFastPath: settings.useDecisionFastPath,
-        decisionConfidenceThreshold: settings.decisionConfidenceThreshold
-      }
-    }, '*');
-  }
+  postSameWindowMessage({
+    type: 'APP_DIRECTORY_SAVE_SETTINGS',
+    settings: {
+      geminiApiKey: settings.geminiApiKey,
+      geminiModel: settings.geminiModel,
+      geminiFallbackModels: settings.geminiFallbackModels,
+      discoveredModels: settings.discoveredModels,
+      braveApiKey: settings.braveApiKey,
+      autoClassify: settings.autoClassify,
+      useDecisionFastPath: settings.useDecisionFastPath,
+      decisionConfidenceThreshold: settings.decisionConfidenceThreshold
+    }
+  });
 }
 
 export function requestExtensionSettings(): void {
-  if (typeof window !== 'undefined' && typeof window.postMessage === 'function') {
-    window.postMessage({
-      type: 'APP_DIRECTORY_REQUEST_SETTINGS'
-    }, '*');
-  }
+  postSameWindowMessage({
+    type: 'APP_DIRECTORY_REQUEST_SETTINGS'
+  });
 }
 
 export function syncSettingsFromExtension(extSettings: Partial<AppGlobalSettings>): void {

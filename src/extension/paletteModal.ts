@@ -8,7 +8,9 @@ import {
   escapeHtml,
   getDomain,
   normalizeUrlForExactComparison,
-  detectFavicon
+  detectFavicon,
+  isSafeHttpUrl,
+  sanitizeHexColor
 } from './pageUtils';
 import {
   CachedFolder,
@@ -20,6 +22,7 @@ import {
 
 let isPaletteOpening = false;
 let lastPaletteToggleTimestamp = 0;
+const paletteShadowRoots = new WeakMap<HTMLElement, ShadowRoot>();
 
 export function togglePaletteModal(): void {
   if (!isExtensionContextValid()) {
@@ -35,7 +38,7 @@ export function togglePaletteModal(): void {
 
   const existingHost = document.getElementById('app-directory-palette-host');
   if (existingHost) {
-    const backdrop = existingHost.shadowRoot?.querySelector('.ad-modal-backdrop');
+    const backdrop = paletteShadowRoots.get(existingHost)?.querySelector('.ad-modal-backdrop');
     if (backdrop) {
       backdrop.classList.remove('ad-visible');
       setTimeout(() => existingHost.remove(), 200);
@@ -144,7 +147,8 @@ function renderPaletteModal(
 
   const host = document.createElement('div');
   host.id = 'app-directory-palette-host';
-  const shadow = host.attachShadow({ mode: 'open' });
+  const shadow = host.attachShadow({ mode: 'closed' });
+  paletteShadowRoots.set(host, shadow);
 
   const styleEl = document.createElement('style');
   styleEl.textContent = modalCss;
@@ -446,7 +450,7 @@ function renderPaletteModal(
 
       targetInfoEl.innerHTML = `
         <div class="ad-palette-target-icon">
-          ${isImg ? `<img src="${escapeHtml(iconSrc)}" alt="">` : (iconSrc || '📁')}
+          ${isImg ? `<img src="${escapeHtml(iconSrc)}" alt="">` : escapeHtml(iconSrc || '📁')}
         </div>
         <div class="ad-palette-target-meta">
           <div class="ad-palette-target-title">${escapeHtml(bookmark.name || 'Untitled')}</div>
@@ -454,7 +458,11 @@ function renderPaletteModal(
         </div>
         <div class="ad-palette-item-badges">
           ${bookmark.hiddenFromMain ? `<span class="ad-palette-hidden-badge" title="Hidden from Main view">🙈 Hidden</span>` : ''}
-          ${entryFolders.map((folder) => `<span class="ad-palette-folder-badge" style="${folder.color ? `background:${folder.color}1c; color:${folder.color}; border-color:${folder.color}40;` : ''}">${escapeHtml(folder.icon || '📁')} ${escapeHtml(folder.name)}</span>`).join('')}
+          ${entryFolders.map((folder) => {
+            const safeColor = sanitizeHexColor(folder.color, '');
+            const styleAttr = safeColor ? ` style="background:${safeColor}1c; color:${safeColor}; border-color:${safeColor}40;"` : '';
+            return `<span class="ad-palette-folder-badge"${styleAttr}>${escapeHtml(folder.icon || '📁')} ${escapeHtml(folder.name)}</span>`;
+          }).join('')}
         </div>
       `;
 
@@ -686,7 +694,10 @@ function renderPaletteModal(
   };
 
   if (updateSubmitBtn) {
-    updateSubmitBtn.addEventListener('click', submitLinkUpdate);
+    updateSubmitBtn.addEventListener('click', (e: MouseEvent) => {
+      if (!e.isTrusted) return;
+      submitLinkUpdate();
+    });
   }
 
   const runActionChoice = (bookmark: CachedBookmark, choiceId: PaletteActionId): void => {
@@ -701,7 +712,7 @@ function renderPaletteModal(
 
   // Execute Open Action
   const executeAction = (bookmark: CachedBookmark, mode: OpenBookmarkMode): void => {
-    if (!bookmark || !bookmark.url) return;
+    if (!bookmark || !bookmark.url || !isSafeHttpUrl(bookmark.url)) return;
 
     try {
       chrome.runtime.sendMessage(
@@ -752,7 +763,8 @@ function renderPaletteModal(
         actionSelectedIndex = idx;
         updateActionSelection();
       });
-      card.addEventListener('click', () => {
+      card.addEventListener('click', (e: Event) => {
+        if (!e.isTrusted) return;
         if (!selectedBookmark) return;
         const choice = ACTION_CHOICES[idx];
         if (choice) {
@@ -834,10 +846,11 @@ function renderPaletteModal(
       const folderBadgesHtml =
         entryFolders
           .slice(0, 2)
-          .map(
-            (folder) =>
-              `<span class="ad-palette-folder-badge" ${folder.color ? `style="background:${folder.color}1c; color:${folder.color}; border-color:${folder.color}40;"` : ''}>${escapeHtml(folder.icon || '📁')} ${escapeHtml(folder.name)}</span>`
-          )
+          .map((folder) => {
+            const safeColor = sanitizeHexColor(folder.color, '');
+            const styleAttr = safeColor ? ` style="background:${safeColor}1c; color:${safeColor}; border-color:${safeColor}40;"` : '';
+            return `<span class="ad-palette-folder-badge"${styleAttr}>${escapeHtml(folder.icon || '📁')} ${escapeHtml(folder.name)}</span>`;
+          })
           .join('') +
         (entryFolders.length > 2
           ? `<span class="ad-palette-folder-badge">+${entryFolders.length - 2}</span>`
@@ -849,7 +862,7 @@ function renderPaletteModal(
 
       row.innerHTML = `
         <div class="ad-palette-item-icon">
-          ${isImg ? `<img src="${escapeHtml(iconSrc)}" alt="">` : (iconSrc || '📁')}
+          ${isImg ? `<img src="${escapeHtml(iconSrc)}" alt="">` : escapeHtml(iconSrc || '📁')}
         </div>
         <div class="ad-palette-item-info">
           <div class="ad-palette-item-title-row">
@@ -882,6 +895,7 @@ function renderPaletteModal(
       // Quick action button clicks
       row.querySelectorAll('.ad-palette-quick-btn').forEach((btn) => {
         btn.addEventListener('click', (e) => {
+          if (!e.isTrusted) return;
           e.stopPropagation();
           const mode = btn.getAttribute('data-mode') as OpenBookmarkMode;
           executeAction(entry, mode);
@@ -895,7 +909,8 @@ function renderPaletteModal(
       });
 
       // Clicking row opens Action Chooser
-      row.addEventListener('click', () => {
+      row.addEventListener('click', (e) => {
+        if (!e.isTrusted) return;
         selectBookmarkForAction(entry);
       });
 
@@ -921,7 +936,8 @@ function renderPaletteModal(
 
   const hiddenToggleBtn = shadow.getElementById('ad-palette-hidden-toggle');
   if (hiddenToggleBtn) {
-    hiddenToggleBtn.addEventListener('click', () => {
+    hiddenToggleBtn.addEventListener('click', (e: MouseEvent) => {
+      if (!e.isTrusted) return;
       includeHidden = !includeHidden;
       hiddenToggleBtn.classList.toggle('active', includeHidden);
       hiddenToggleBtn.setAttribute('aria-pressed', String(includeHidden));
@@ -937,6 +953,7 @@ function renderPaletteModal(
 
   // Keyboard navigation
   keyHandler = (e: KeyboardEvent): void => {
+    if (!e.isTrusted) return;
     // If Update Link confirmation view is active
     if (currentView === 'update') {
       if (e.key === 'Escape') {

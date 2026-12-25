@@ -1,5 +1,17 @@
 "use strict";
 (() => {
+  // src/extension/pageUtils.ts
+  function postSameWindowMessage(payload) {
+    if (typeof window === "undefined") return;
+    if (window.location.protocol === "file:") {
+      window.dispatchEvent(new CustomEvent("app-directory-bridge-message", { detail: payload }));
+      return;
+    }
+    if (typeof window.postMessage === "function" && window.location.origin && window.location.origin !== "null") {
+      window.postMessage(payload, window.location.origin);
+    }
+  }
+
   // src/extension/bridge.ts
   if (typeof window.__APP_DIRECTORY_BRIDGE_CLEANUP__ === "function") {
     try {
@@ -47,10 +59,10 @@
           if (!isExtensionContextValid()) return;
           if (chrome.runtime.lastError) return;
           if (response && Array.isArray(response.pendingEntries) && response.pendingEntries.length > 0) {
-            window.postMessage({
+            postSameWindowMessage({
               type: "APP_DIRECTORY_INGEST_PENDING",
               entries: response.pendingEntries
-            }, "*");
+            });
           }
         } catch (_) {
         }
@@ -65,19 +77,19 @@
       chrome.runtime.sendMessage({ type: "GET_SETTINGS" }, (response) => {
         if (!isExtensionContextValid() || chrome.runtime.lastError) return;
         if (response) {
-          window.postMessage({
+          postSameWindowMessage({
             type: "APP_DIRECTORY_EXTENSION_SETTINGS",
             settings: response
-          }, "*");
+          });
         }
       });
     } catch (_) {
     }
   }
-  var onWindowMessage = (event) => {
+  var handleBridgePayload = (data) => {
     if (!isExtensionContextValid()) return;
-    if (!event.data || typeof event.data !== "object") return;
-    const { type, folders, categories, entries, entryIds, settings } = event.data;
+    if (!data || typeof data !== "object") return;
+    const { type, folders, categories, entries, entryIds, settings } = data;
     if (type === "APP_DIRECTORY_SYNC_RESPONSE" || type === "APP_DIRECTORY_READY") {
       try {
         chrome.runtime.sendMessage(
@@ -125,7 +137,22 @@
       pushSettingsToWebapp();
     }
   };
+  var onWindowMessage = (event) => {
+    if (!isExtensionContextValid()) return;
+    if (event.source !== window) return;
+    if (window.location.protocol === "file:") return;
+    if (!window.location.origin || window.location.origin === "null") return;
+    if (event.origin !== window.location.origin) return;
+    handleBridgePayload(event.data);
+  };
   window.addEventListener("message", onWindowMessage);
+  var onFileBridgeMessage = (event) => {
+    if (window.location.protocol !== "file:") return;
+    handleBridgePayload(event.detail);
+  };
+  if (window.location.protocol === "file:") {
+    window.addEventListener("app-directory-bridge-message", onFileBridgeMessage);
+  }
   var lastForwardedBookmarkId = "";
   var lastForwardedBookmarkTime = 0;
   var onRuntimeMessage = (message, _sender, sendResponse) => {
@@ -140,17 +167,17 @@
         }
         lastForwardedBookmarkId = entryId;
         lastForwardedBookmarkTime = now;
-        window.postMessage({
+        postSameWindowMessage({
           type: "APP_DIRECTORY_NEW_BOOKMARK",
           entry: message.entry
-        }, "*");
+        });
         sendResponse({ success: true });
       } else if (message && message.type === "RECORD_BOOKMARK_VISIT") {
-        window.postMessage({
+        postSameWindowMessage({
           type: "APP_DIRECTORY_RECORD_VISIT",
           id: message.id,
           url: message.url
-        }, "*");
+        });
         sendResponse({ success: true });
       }
     } catch (_) {
@@ -190,6 +217,7 @@
   window.__APP_DIRECTORY_BRIDGE_CLEANUP__ = () => {
     try {
       window.removeEventListener("message", onWindowMessage);
+      window.removeEventListener("app-directory-bridge-message", onFileBridgeMessage);
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
@@ -203,7 +231,7 @@
   };
   setTimeout(() => {
     if (isExtensionContextValid()) {
-      window.postMessage({ type: "APP_DIRECTORY_PING" }, "*");
+      postSameWindowMessage({ type: "APP_DIRECTORY_PING" });
       pushSettingsToWebapp();
     }
   }, 300);

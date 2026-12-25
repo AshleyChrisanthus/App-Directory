@@ -21,6 +21,71 @@ export function escapeHtml(str: string): string {
     .replace(/'/g, '&#039;');
 }
 
+const CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/;
+const EXPLICIT_SCHEME_REGEX = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+
+export function isSafeHttpUrl(url: unknown): boolean {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed || CONTROL_CHAR_REGEX.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+export function sanitizeHttpUrl(url: unknown): string | null {
+  if (typeof url !== 'string') return null;
+  const trimmed = url.trim();
+  if (!trimmed || CONTROL_CHAR_REGEX.test(trimmed)) return null;
+  if (EXPLICIT_SCHEME_REGEX.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return parsed.href;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const parsed = new URL('https://' + trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.href;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function sanitizeHexColor(value: unknown, fallback = ''): string {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) {
+    return trimmed.toLowerCase();
+  }
+  const shortMatch = trimmed.match(/^#([0-9a-fA-F])([0-9a-fA-F])([0-9a-fA-F])$/);
+  if (shortMatch) {
+    return `#${shortMatch[1]}${shortMatch[1]}${shortMatch[2]}${shortMatch[2]}${shortMatch[3]}${shortMatch[3]}`.toLowerCase();
+  }
+  return fallback;
+}
+
+export function postSameWindowMessage(payload: unknown): void {
+  if (typeof window === 'undefined') return;
+  if (window.location.protocol === 'file:') {
+    window.dispatchEvent(new CustomEvent('app-directory-bridge-message', { detail: payload }));
+    return;
+  }
+  if (typeof window.postMessage === 'function' && window.location.origin && window.location.origin !== 'null') {
+    window.postMessage(payload, window.location.origin);
+  }
+}
+
 export function getDomain(rawUrl: string): string {
   try {
     const u = new URL(rawUrl);

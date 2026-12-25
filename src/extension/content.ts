@@ -7,7 +7,9 @@ import {
   escapeHtml,
   normalizeUrlForExactComparison,
   detectFavicon,
-  attachFaviconFallback
+  attachFaviconFallback,
+  isSafeHttpUrl,
+  sanitizeHexColor
 } from './pageUtils';
 import {
   ClassificationResult,
@@ -35,6 +37,7 @@ function detectDescription(): string {
 
 let isModalOpening = false;
 let lastToggleTimestamp = 0;
+const modalShadowRoots = new WeakMap<HTMLElement, ShadowRoot>();
 
 function toggleModal(): void {
   if (!isExtensionContextValid()) {
@@ -50,7 +53,7 @@ function toggleModal(): void {
 
   const existingHost = document.getElementById('app-directory-modal-host');
   if (existingHost) {
-    const backdrop = existingHost.shadowRoot?.querySelector('.ad-modal-backdrop');
+    const backdrop = modalShadowRoots.get(existingHost)?.querySelector('.ad-modal-backdrop');
     if (backdrop) {
       backdrop.classList.remove('ad-visible');
       setTimeout(() => existingHost.remove(), 200);
@@ -96,7 +99,8 @@ function renderModal(
 
   const host = document.createElement('div');
   host.id = 'app-directory-modal-host';
-  const shadow = host.attachShadow({ mode: 'open' });
+  const shadow = host.attachShadow({ mode: 'closed' });
+  modalShadowRoots.set(host, shadow);
 
   // Scoped CSS
   const styleEl = document.createElement('style');
@@ -170,7 +174,10 @@ function renderModal(
           </div>
           <div class="ad-collections-picker" id="ad-collections-picker">
             ${availableFolders.length > 0
-              ? availableFolders.map((f) => `<button type="button" class="ad-collection-pill" data-folder-id="${escapeHtml(f.id)}" style="${f.color ? `--ad-col-color:${escapeHtml(f.color)};` : ''}"><span>${escapeHtml(f.icon || '📁')}</span><span>${escapeHtml(f.name)}</span></button>`).join('')
+              ? availableFolders.map((f) => {
+                  const safeColor = sanitizeHexColor(f.color, '');
+                  return `<button type="button" class="ad-collection-pill" data-folder-id="${escapeHtml(f.id)}" style="${safeColor ? `--ad-col-color:${safeColor};` : ''}"><span>${escapeHtml(f.icon || '📁')}</span><span>${escapeHtml(f.name)}</span></button>`;
+                }).join('')
               : '<span class="ad-collections-empty">No collections created yet</span>'
             }
           </div>
@@ -215,54 +222,6 @@ function renderModal(
         </div>
       </div>
 
-      <!-- Settings Drawer -->
-      <div class="ad-settings-drawer" id="ad-settings-drawer">
-        <div class="ad-settings-header">
-          <div class="ad-settings-title">⚙️ Companion AI Settings</div>
-          <button type="button" class="ad-icon-btn" id="ad-settings-close-btn" title="Back">✕</button>
-        </div>
-        <div class="ad-settings-body">
-          <div class="ad-form-group">
-            <label class="ad-form-label" for="ad-gemini-key-input">Google Gemini API Key (Free)</label>
-            <input type="password" id="ad-gemini-key-input" class="ad-input" placeholder="AIzaSy..." spellcheck="false">
-            <div class="ad-settings-hint">
-              Get a free API key at <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener">Google AI Studio</a>. No credit card required.
-            </div>
-          </div>
-
-          <div class="ad-form-group">
-            <label class="ad-form-label" for="ad-gemini-model-select">Gemini Model</label>
-            <select id="ad-gemini-model-select" class="ad-select">
-              <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Default - Fast & Free)</option>
-              <option value="gemini-3.8-flash">Gemini 3.8 Flash (Latest Flash)</option>
-              <option value="gemini-3.6-flash">Gemini 3.6 Flash (Standard Flash)</option>
-            </select>
-          </div>
-
-          <div class="ad-form-group">
-            <label class="ad-form-label" for="ad-brave-key-input">Brave Search API Key (Optional Fallback)</label>
-            <input type="password" id="ad-brave-key-input" class="ad-input" placeholder="BSA..." spellcheck="false">
-            <div class="ad-settings-hint">
-              Used only when page text is sparse/auth-walled. Free tier (2,000 queries/mo) at <a href="https://brave.com/search/api/" target="_blank" rel="noopener">Brave Search API</a>.
-            </div>
-          </div>
-
-          <label class="ad-checkbox-row">
-            <input type="checkbox" id="ad-autoclassify-check" checked>
-            <span>Auto-classify categories on opening modal</span>
-          </label>
-
-          <label class="ad-checkbox-row">
-            <input type="checkbox" id="ad-decision-fastpath-check" checked>
-            <span>Use Gemini Decision 2 fast-path before Flash</span>
-          </label>
-        </div>
-        <div class="ad-settings-footer">
-          <button type="button" class="ad-btn ad-btn-secondary" id="ad-settings-cancel-btn">Cancel</button>
-          <button type="button" class="ad-btn ad-btn-primary" id="ad-settings-save-btn">Save Settings</button>
-        </div>
-      </div>
-
       <!-- Duplicate Suggestion Drawer (Right Side Panel) -->
       ${matchedEntry ? `
       <div class="ad-duplicate-drawer" id="ad-duplicate-drawer">
@@ -279,11 +238,13 @@ function renderModal(
           <div class="ad-duplicate-card">
             <div class="ad-duplicate-card-header">
               <div class="ad-duplicate-card-icon">
-                ${matchedEntry.iconUrl ? `<img src="${escapeHtml(matchedEntry.iconUrl)}" alt="">` : (matchedEntry.icon || '📁')}
+                ${matchedEntry.iconUrl ? `<img src="${escapeHtml(matchedEntry.iconUrl)}" alt="">` : escapeHtml(matchedEntry.icon || '📁')}
               </div>
               <div class="ad-duplicate-card-meta">
                 <div class="ad-duplicate-entry-title">${escapeHtml(matchedEntry.name || 'Untitled')}</div>
-                <a class="ad-duplicate-entry-url" href="${escapeHtml(matchedEntry.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(matchedEntry.url)}</a>
+                ${isSafeHttpUrl(matchedEntry.url)
+                  ? `<a class="ad-duplicate-entry-url" href="${escapeHtml(matchedEntry.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(matchedEntry.url)}</a>`
+                  : `<span class="ad-duplicate-entry-url">${escapeHtml(matchedEntry.url)}</span>`}
               </div>
             </div>
             <div class="ad-duplicate-details">
@@ -608,7 +569,6 @@ function renderModal(
   };
 
   const openDuplicateDrawer = (): void => {
-    closeSettings();
     if (duplicateDrawer) duplicateDrawer.classList.add('ad-show');
   };
 
@@ -620,93 +580,27 @@ function renderModal(
   if (matchedEntry && duplicateDrawer) {
     // Slight delay so the user sees the main modal render smoothly first
     setTimeout(() => {
-      // Don't auto-open if user already opened settings drawer
-      if (!settingsDrawer?.classList.contains('ad-show')) {
-        openDuplicateDrawer();
-      }
+      openDuplicateDrawer();
     }, 280);
   }
 
-  // ── Settings Drawer Logic ─────────────────────────────────
-  const settingsDrawer = shadow.getElementById('ad-settings-drawer');
+  // ── Settings Page Launcher (Isolated in chrome-extension:// origin) ──
   const settingsToggleBtn = shadow.getElementById('ad-settings-toggle-btn');
-  const settingsCloseBtn = shadow.getElementById('ad-settings-close-btn');
-  const settingsCancelBtn = shadow.getElementById('ad-settings-cancel-btn');
-  const settingsSaveBtn = shadow.getElementById('ad-settings-save-btn');
-
-  const geminiKeyInput = shadow.getElementById('ad-gemini-key-input') as HTMLInputElement | null;
-  const geminiModelSelect = shadow.getElementById('ad-gemini-model-select') as HTMLSelectElement | null;
-  const braveKeyInput = shadow.getElementById('ad-brave-key-input') as HTMLInputElement | null;
-  const autoclassifyCheck = shadow.getElementById('ad-autoclassify-check') as HTMLInputElement | null;
-  const decisionFastPathCheck = shadow.getElementById('ad-decision-fastpath-check') as HTMLInputElement | null;
-
-  let lastLoadedSettings: ExtensionSettings | null = null;
 
   const openSettings = (): void => {
     closeDuplicateDrawer();
-    if (!settingsDrawer) return;
-    chrome.runtime.sendMessage({ type: 'GET_SETTINGS' }, (s: ExtensionSettings) => {
-      if (!isExtensionContextValid() || chrome.runtime.lastError) return;
-      lastLoadedSettings = s;
-      if (geminiKeyInput && s) geminiKeyInput.value = s.geminiApiKey || '';
-      if (geminiModelSelect && s) {
-        const models = (Array.isArray(s.discoveredModels) && s.discoveredModels.length > 0)
-          ? s.discoveredModels
-          : [
-              { name: 'gemini-3.5-flash-lite', displayName: 'Gemini 3.5 Flash-Lite' },
-              { name: 'gemini-3.8-flash', displayName: 'Gemini 3.8 Flash' },
-              { name: 'gemini-3.6-flash', displayName: 'Gemini 3.6 Flash' },
-              { name: 'gemini-2.5-flash-lite', displayName: 'Gemini 2.5 Flash-Lite' }
-            ];
-        geminiModelSelect.innerHTML = '';
-        models.forEach((m: any) => {
-          const opt = document.createElement('option');
-          opt.value = m.name;
-          opt.textContent = `${m.displayName || m.name} (${m.name})`;
-          if (m.name === (s.geminiModel || 'gemini-3.5-flash-lite')) {
-            opt.selected = true;
-          }
-          geminiModelSelect.appendChild(opt);
-        });
-      }
-      if (braveKeyInput && s) braveKeyInput.value = s.braveApiKey || '';
-      if (autoclassifyCheck && s) autoclassifyCheck.checked = s.autoClassify !== false;
-      if (decisionFastPathCheck && s) decisionFastPathCheck.checked = s.useDecisionFastPath !== false;
-      settingsDrawer.classList.add('ad-show');
-    });
-  };
-
-  const closeSettings = (): void => {
-    if (settingsDrawer) settingsDrawer.classList.remove('ad-show');
-  };
-
-  if (settingsToggleBtn) settingsToggleBtn.addEventListener('click', openSettings);
-  if (settingsCloseBtn) settingsCloseBtn.addEventListener('click', closeSettings);
-  if (settingsCancelBtn) settingsCancelBtn.addEventListener('click', closeSettings);
-
-  if (settingsSaveBtn) {
-    settingsSaveBtn.addEventListener('click', () => {
-      const newSettings: ExtensionSettings = {
-        geminiApiKey: geminiKeyInput?.value.trim() || '',
-        geminiModel: geminiModelSelect?.value || 'gemini-3.5-flash-lite',
-        geminiFallbackModels: lastLoadedSettings?.geminiFallbackModels || ['gemini-3.8-flash'],
-        discoveredModels: lastLoadedSettings?.discoveredModels,
-        braveApiKey: braveKeyInput?.value.trim() || '',
-        autoClassify: autoclassifyCheck?.checked ?? true,
-        useDecisionFastPath: decisionFastPathCheck?.checked ?? true,
-        decisionConfidenceThreshold: lastLoadedSettings?.decisionConfidenceThreshold ?? 0.75
-      };
-
-      chrome.runtime.sendMessage({ type: 'SAVE_SETTINGS', settings: newSettings }, () => {
-        if (!isExtensionContextValid() || chrome.runtime.lastError) return;
-        closeSettings();
-        if (newSettings.geminiApiKey) {
-          // If tags were empty, auto-run classification now
-          if (selectedCategories.length === 0) {
-            runClassification(false);
-          }
-        }
+    if (!isExtensionContextValid()) return;
+    try {
+      chrome.runtime.sendMessage({ type: 'OPEN_OPTIONS_PAGE' }, () => {
+        void chrome.runtime?.lastError;
       });
+    } catch (_) {}
+  };
+
+  if (settingsToggleBtn) {
+    settingsToggleBtn.addEventListener('click', (e: MouseEvent) => {
+      if (!e.isTrusted) return;
+      openSettings();
     });
   }
 
@@ -895,7 +789,8 @@ function renderModal(
   };
 
   if (classifyBadge) {
-    classifyBadge.addEventListener('click', () => {
+    classifyBadge.addEventListener('click', (e: MouseEvent) => {
+      if (!e.isTrusted) return;
       if (classifyBadge.classList.contains('ad-badge-setup') || classifyBadge.classList.contains('ad-badge-error')) {
         openSettings();
       } else if (reasoningCard && reasoningCard.textContent) {
@@ -906,44 +801,51 @@ function renderModal(
 
   if (reclassifyBtn) {
     reclassifyBtn.addEventListener('click', (e: MouseEvent) => {
+      if (!e.isTrusted) return;
       // If user holds Alt or Shift, force Brave search fallback
       const forceSearch = e.altKey || e.shiftKey;
       runClassification(forceSearch);
     });
   }
 
-  // Check settings on open to determine whether to auto-run AI classification
+  // Check boolean AI status on open (never loads plaintext API keys into web page contexts)
   try {
-    chrome.runtime.sendMessage({ type: 'GET_SETTINGS' }, (s: ExtensionSettings) => {
-      if (!isExtensionContextValid() || chrome.runtime.lastError) return;
-      if (s && s.geminiApiKey) {
-        if (reclassifyBtn) reclassifyBtn.style.display = 'inline-flex';
+    chrome.runtime.sendMessage(
+      { type: 'GET_AI_STATUS' },
+      (s: { hasGeminiApiKey?: boolean; autoClassify?: boolean }) => {
+        if (!isExtensionContextValid() || chrome.runtime.lastError) return;
+        if (s && s.hasGeminiApiKey) {
+          if (reclassifyBtn) reclassifyBtn.style.display = 'inline-flex';
 
-        if (matchedEntry) {
-          // If record already exists in database, DO NOT waste Gemini classification quota
-          if (classifyBadge) {
-            classifyBadge.className = 'ad-classify-badge ad-badge-duplicate';
-            classifyBadge.innerHTML = 'ℹ️ Already Saved (Use ↻ to Classify)';
-            classifyBadge.title = 'Page is already saved in App Directory. Auto AI tagging skipped to save quota. Click ↻ (reload button) to classify anyway.';
+          if (matchedEntry) {
+            // If record already exists in database, DO NOT waste Gemini classification quota
+            if (classifyBadge) {
+              classifyBadge.className = 'ad-classify-badge ad-badge-duplicate';
+              classifyBadge.innerHTML = 'ℹ️ Already Saved (Use ↻ to Classify)';
+              classifyBadge.title = 'Page is already saved in App Directory. Auto AI tagging skipped to save quota. Click ↻ (reload button) to classify anyway.';
+            }
+            if (reasoningCard) {
+              reasoningCard.textContent = 'ℹ️ Auto-classification skipped because this page is already in your database. Click the reload button (↻) to run AI classification anyway.';
+              reasoningCard.classList.add('ad-show');
+            }
+          } else if (s.autoClassify !== false) {
+            runClassification(false);
+          } else if (classifyBadge) {
+            classifyBadge.className = 'ad-classify-badge ad-badge-dom';
+            classifyBadge.innerHTML = '✨ Run AI Tagging';
+            classifyBadge.title = 'Click to classify categories using AI';
+            classifyBadge.addEventListener('click', (e: MouseEvent) => {
+              if (!e.isTrusted) return;
+              runClassification(false);
+            }, { once: true });
           }
-          if (reasoningCard) {
-            reasoningCard.textContent = 'ℹ️ Auto-classification skipped because this page is already in your database. Click the reload button (↻) to run AI classification anyway.';
-            reasoningCard.classList.add('ad-show');
-          }
-        } else if (s.autoClassify !== false) {
-          runClassification(false);
         } else if (classifyBadge) {
-          classifyBadge.className = 'ad-classify-badge ad-badge-dom';
-          classifyBadge.innerHTML = '✨ Run AI Tagging';
-          classifyBadge.title = 'Click to classify categories using AI';
-          classifyBadge.addEventListener('click', () => runClassification(false), { once: true });
+          classifyBadge.className = 'ad-classify-badge ad-badge-setup';
+          classifyBadge.innerHTML = '⚙️ Setup AI';
+          classifyBadge.title = 'Click to open Companion Settings and add your free Gemini API key';
         }
-      } else if (classifyBadge) {
-        classifyBadge.className = 'ad-classify-badge ad-badge-setup';
-        classifyBadge.innerHTML = '⚙️ Setup AI';
-        classifyBadge.title = 'Click to enter your free Gemini API key';
       }
-    });
+    );
   } catch (_) {}
 
   // ── Save Handler ──────────────────────────────────────────
@@ -990,6 +892,10 @@ function renderModal(
 
     const name = nameInput?.value.trim() || initialTitle;
     const url = urlInput?.value.trim() || initialUrl;
+    if (!isSafeHttpUrl(url)) {
+      showSaveError('⚠️ Only http:// and https:// URLs can be saved.');
+      return;
+    }
     const cleanFolderIds = [...selectedFolderIds];
     const description = descInput?.value.trim() || '';
 
@@ -1066,10 +972,16 @@ function renderModal(
     }
   };
 
-  if (saveBtn) saveBtn.addEventListener('click', doSave);
+  if (saveBtn) {
+    saveBtn.addEventListener('click', (e: MouseEvent) => {
+      if (!e.isTrusted) return;
+      doSave();
+    });
+  }
 
   // Global keys within modal - captured at window level for reliable Ctrl+Enter & Escape
   keyHandler = (e: KeyboardEvent): void => {
+    if (!e.isTrusted) return;
     const isCtrlEnter =
       (e.ctrlKey || e.metaKey) &&
       (e.key === 'Enter' || e.code === 'Enter' || e.code === 'NumpadEnter');
@@ -1087,12 +999,6 @@ function renderModal(
         e.preventDefault();
         e.stopPropagation();
         popup.classList.remove('ad-show');
-        return;
-      }
-      if (settingsDrawer && settingsDrawer.classList.contains('ad-show')) {
-        e.preventDefault();
-        e.stopPropagation();
-        closeSettings();
         return;
       }
       e.preventDefault();
@@ -1136,6 +1042,7 @@ const onRuntimeMessage = (
 
 // Page-level keyboard shortcut listeners for Alt+K (Palette) and Alt+A / Alt+S / Alt+B / Alt+D (Add Modal)
 function handlePageShortcut(e: KeyboardEvent): void {
+  if (!e.isTrusted) return;
   if (!isExtensionContextValid()) {
     if (typeof (window as any).__APP_DIRECTORY_CLEANUP__ === 'function') {
       (window as any).__APP_DIRECTORY_CLEANUP__();

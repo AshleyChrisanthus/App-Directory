@@ -1,5 +1,7 @@
 // Content script that acts as a bridge between the local App Directory page and the extension background worker.
 
+import { postSameWindowMessage } from './pageUtils';
+
 // Clean up any stale bridge listeners from previous script injections
 if (typeof (window as any).__APP_DIRECTORY_BRIDGE_CLEANUP__ === 'function') {
   try {
@@ -54,10 +56,10 @@ function checkAndIngestPending(): void {
         if (!isExtensionContextValid()) return;
         if (chrome.runtime.lastError) return;
         if (response && Array.isArray(response.pendingEntries) && response.pendingEntries.length > 0) {
-          window.postMessage({
+          postSameWindowMessage({
             type: 'APP_DIRECTORY_INGEST_PENDING',
             entries: response.pendingEntries
-          }, '*');
+          });
         }
       } catch (_) {
         // Context invalidated when extension is reloaded/updated
@@ -74,21 +76,20 @@ function pushSettingsToWebapp(): void {
     chrome.runtime.sendMessage({ type: 'GET_SETTINGS' }, (response) => {
       if (!isExtensionContextValid() || chrome.runtime.lastError) return;
       if (response) {
-        window.postMessage({
+        postSameWindowMessage({
           type: 'APP_DIRECTORY_EXTENSION_SETTINGS',
           settings: response
-        }, '*');
+        });
       }
     });
   } catch (_) {}
 }
 
-// Listen for messages from the App Directory web page
-const onWindowMessage = (event: MessageEvent): void => {
+const handleBridgePayload = (data: any): void => {
   if (!isExtensionContextValid()) return;
-  if (!event.data || typeof event.data !== 'object') return;
+  if (!data || typeof data !== 'object') return;
 
-  const { type, folders, categories, entries, entryIds, settings } = event.data;
+  const { type, folders, categories, entries, entryIds, settings } = data;
 
   if (type === 'APP_DIRECTORY_SYNC_RESPONSE' || type === 'APP_DIRECTORY_READY') {
     // Cache latest folders, categories, and entries in extension storage
@@ -138,7 +139,26 @@ const onWindowMessage = (event: MessageEvent): void => {
     pushSettingsToWebapp();
   }
 };
+
+// Listen for messages from the App Directory web page (same window & exact origin only)
+const onWindowMessage = (event: MessageEvent): void => {
+  if (!isExtensionContextValid()) return;
+  if (event.source !== window) return;
+  if (window.location.protocol === 'file:') return;
+  if (!window.location.origin || window.location.origin === 'null') return;
+  if (event.origin !== window.location.origin) return;
+  handleBridgePayload(event.data);
+};
 window.addEventListener('message', onWindowMessage);
+
+// Dedicated same-window channel when running on file:// (where event.origin is 'null')
+const onFileBridgeMessage = (event: Event): void => {
+  if (window.location.protocol !== 'file:') return;
+  handleBridgePayload((event as CustomEvent).detail);
+};
+if (window.location.protocol === 'file:') {
+  window.addEventListener('app-directory-bridge-message', onFileBridgeMessage);
+}
 
 // Listen for direct bookmark saves forwarded from the extension background worker
 let lastForwardedBookmarkId = '';
@@ -157,17 +177,17 @@ const onRuntimeMessage = (message: any, _sender: any, sendResponse: (res?: any) 
       lastForwardedBookmarkId = entryId;
       lastForwardedBookmarkTime = now;
 
-      window.postMessage({
+      postSameWindowMessage({
         type: 'APP_DIRECTORY_NEW_BOOKMARK',
         entry: message.entry
-      }, '*');
+      });
       sendResponse({ success: true });
     } else if (message && message.type === 'RECORD_BOOKMARK_VISIT') {
-      window.postMessage({
+      postSameWindowMessage({
         type: 'APP_DIRECTORY_RECORD_VISIT',
         id: message.id,
         url: message.url
-      }, '*');
+      });
       sendResponse({ success: true });
     }
   } catch (_) {}
@@ -218,6 +238,7 @@ try {
 (window as any).__APP_DIRECTORY_BRIDGE_CLEANUP__ = () => {
   try {
     window.removeEventListener('message', onWindowMessage);
+    window.removeEventListener('app-directory-bridge-message', onFileBridgeMessage);
     window.removeEventListener('focus', onFocus);
     document.removeEventListener('visibilitychange', onVisibilityChange);
     if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
@@ -232,7 +253,7 @@ try {
 // Initial ping to request App Directory state and push extension settings if already loaded
 setTimeout(() => {
   if (isExtensionContextValid()) {
-    window.postMessage({ type: 'APP_DIRECTORY_PING' }, '*');
+    postSameWindowMessage({ type: 'APP_DIRECTORY_PING' });
     pushSettingsToWebapp();
   }
 }, 300);

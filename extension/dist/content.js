@@ -126,6 +126,30 @@
   function escapeHtml(str) {
     return (str || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
   }
+  var CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/;
+  function isSafeHttpUrl(url) {
+    if (typeof url !== "string") return false;
+    const trimmed = url.trim();
+    if (!trimmed || CONTROL_CHAR_REGEX.test(trimmed)) return false;
+    try {
+      const parsed = new URL(trimmed);
+      return parsed.protocol === "http:" || parsed.protocol === "https:";
+    } catch {
+      return false;
+    }
+  }
+  function sanitizeHexColor(value, fallback = "") {
+    if (typeof value !== "string") return fallback;
+    const trimmed = value.trim();
+    if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) {
+      return trimmed.toLowerCase();
+    }
+    const shortMatch = trimmed.match(/^#([0-9a-fA-F])([0-9a-fA-F])([0-9a-fA-F])$/);
+    if (shortMatch) {
+      return `#${shortMatch[1]}${shortMatch[1]}${shortMatch[2]}${shortMatch[2]}${shortMatch[3]}${shortMatch[3]}`.toLowerCase();
+    }
+    return fallback;
+  }
   function getDomain(rawUrl) {
     try {
       const u = new URL(rawUrl);
@@ -196,6 +220,7 @@
   // src/extension/paletteModal.ts
   var isPaletteOpening = false;
   var lastPaletteToggleTimestamp = 0;
+  var paletteShadowRoots = /* @__PURE__ */ new WeakMap();
   function togglePaletteModal() {
     if (!isExtensionContextValid()) {
       console.warn("[App Directory Companion] Extension was reloaded. Please refresh this page.");
@@ -208,7 +233,7 @@
     lastPaletteToggleTimestamp = now;
     const existingHost = document.getElementById("app-directory-palette-host");
     if (existingHost) {
-      const backdrop = existingHost.shadowRoot?.querySelector(".ad-modal-backdrop");
+      const backdrop = paletteShadowRoots.get(existingHost)?.querySelector(".ad-modal-backdrop");
       if (backdrop) {
         backdrop.classList.remove("ad-visible");
         setTimeout(() => existingHost.remove(), 200);
@@ -289,7 +314,8 @@ ${noteLine}` : noteLine;
     document.querySelectorAll("#app-directory-palette-host").forEach((node) => node.remove());
     const host = document.createElement("div");
     host.id = "app-directory-palette-host";
-    const shadow = host.attachShadow({ mode: "open" });
+    const shadow = host.attachShadow({ mode: "closed" });
+    paletteShadowRoots.set(host, shadow);
     const styleEl = document.createElement("style");
     styleEl.textContent = modal_default;
     shadow.appendChild(styleEl);
@@ -561,7 +587,7 @@ ${noteLine}` : noteLine;
         const isImg = iconSrc.startsWith("http") || iconSrc.startsWith("data:");
         targetInfoEl.innerHTML = `
         <div class="ad-palette-target-icon">
-          ${isImg ? `<img src="${escapeHtml(iconSrc)}" alt="">` : iconSrc || "\u{1F4C1}"}
+          ${isImg ? `<img src="${escapeHtml(iconSrc)}" alt="">` : escapeHtml(iconSrc || "\u{1F4C1}")}
         </div>
         <div class="ad-palette-target-meta">
           <div class="ad-palette-target-title">${escapeHtml(bookmark.name || "Untitled")}</div>
@@ -569,7 +595,11 @@ ${noteLine}` : noteLine;
         </div>
         <div class="ad-palette-item-badges">
           ${bookmark.hiddenFromMain ? `<span class="ad-palette-hidden-badge" title="Hidden from Main view">\u{1F648} Hidden</span>` : ""}
-          ${entryFolders.map((folder) => `<span class="ad-palette-folder-badge" style="${folder.color ? `background:${folder.color}1c; color:${folder.color}; border-color:${folder.color}40;` : ""}">${escapeHtml(folder.icon || "\u{1F4C1}")} ${escapeHtml(folder.name)}</span>`).join("")}
+          ${entryFolders.map((folder) => {
+          const safeColor = sanitizeHexColor(folder.color, "");
+          const styleAttr = safeColor ? ` style="background:${safeColor}1c; color:${safeColor}; border-color:${safeColor}40;"` : "";
+          return `<span class="ad-palette-folder-badge"${styleAttr}>${escapeHtml(folder.icon || "\u{1F4C1}")} ${escapeHtml(folder.name)}</span>`;
+        }).join("")}
         </div>
       `;
         const targetIconImg = targetInfoEl.querySelector(".ad-palette-target-icon img");
@@ -773,7 +803,10 @@ ${noteLine}` : noteLine;
       }
     };
     if (updateSubmitBtn) {
-      updateSubmitBtn.addEventListener("click", submitLinkUpdate);
+      updateSubmitBtn.addEventListener("click", (e) => {
+        if (!e.isTrusted) return;
+        submitLinkUpdate();
+      });
     }
     const runActionChoice = (bookmark, choiceId) => {
       if (choiceId === "update-link") {
@@ -785,7 +818,7 @@ ${noteLine}` : noteLine;
       executeAction(bookmark, choiceId);
     };
     const executeAction = (bookmark, mode) => {
-      if (!bookmark || !bookmark.url) return;
+      if (!bookmark || !bookmark.url || !isSafeHttpUrl(bookmark.url)) return;
       try {
         chrome.runtime.sendMessage(
           {
@@ -830,7 +863,8 @@ ${noteLine}` : noteLine;
           actionSelectedIndex = idx;
           updateActionSelection();
         });
-        card.addEventListener("click", () => {
+        card.addEventListener("click", (e) => {
+          if (!e.isTrusted) return;
           if (!selectedBookmark) return;
           const choice = ACTION_CHOICES[idx];
           if (choice) {
@@ -893,15 +927,17 @@ ${noteLine}` : noteLine;
         const domain = getDomain(entry.url);
         const iconSrc = entry.iconUrl || entry.icon || "";
         const isImg = iconSrc.startsWith("http") || iconSrc.startsWith("data:");
-        const folderBadgesHtml = entryFolders.slice(0, 2).map(
-          (folder) => `<span class="ad-palette-folder-badge" ${folder.color ? `style="background:${folder.color}1c; color:${folder.color}; border-color:${folder.color}40;"` : ""}>${escapeHtml(folder.icon || "\u{1F4C1}")} ${escapeHtml(folder.name)}</span>`
-        ).join("") + (entryFolders.length > 2 ? `<span class="ad-palette-folder-badge">+${entryFolders.length - 2}</span>` : "");
+        const folderBadgesHtml = entryFolders.slice(0, 2).map((folder) => {
+          const safeColor = sanitizeHexColor(folder.color, "");
+          const styleAttr = safeColor ? ` style="background:${safeColor}1c; color:${safeColor}; border-color:${safeColor}40;"` : "";
+          return `<span class="ad-palette-folder-badge"${styleAttr}>${escapeHtml(folder.icon || "\u{1F4C1}")} ${escapeHtml(folder.name)}</span>`;
+        }).join("") + (entryFolders.length > 2 ? `<span class="ad-palette-folder-badge">+${entryFolders.length - 2}</span>` : "");
         const row = document.createElement("div");
         row.className = `ad-palette-item ${idx === searchSelectedIndex ? "is-selected" : ""}`;
         row.setAttribute("data-index", String(idx));
         row.innerHTML = `
         <div class="ad-palette-item-icon">
-          ${isImg ? `<img src="${escapeHtml(iconSrc)}" alt="">` : iconSrc || "\u{1F4C1}"}
+          ${isImg ? `<img src="${escapeHtml(iconSrc)}" alt="">` : escapeHtml(iconSrc || "\u{1F4C1}")}
         </div>
         <div class="ad-palette-item-info">
           <div class="ad-palette-item-title-row">
@@ -931,6 +967,7 @@ ${noteLine}` : noteLine;
         }
         row.querySelectorAll(".ad-palette-quick-btn").forEach((btn) => {
           btn.addEventListener("click", (e) => {
+            if (!e.isTrusted) return;
             e.stopPropagation();
             const mode = btn.getAttribute("data-mode");
             executeAction(entry, mode);
@@ -940,7 +977,8 @@ ${noteLine}` : noteLine;
           searchSelectedIndex = idx;
           updateSearchSelection();
         });
-        row.addEventListener("click", () => {
+        row.addEventListener("click", (e) => {
+          if (!e.isTrusted) return;
           selectBookmarkForAction(entry);
         });
         resultsContainer.appendChild(row);
@@ -959,7 +997,8 @@ ${noteLine}` : noteLine;
     }
     const hiddenToggleBtn = shadow.getElementById("ad-palette-hidden-toggle");
     if (hiddenToggleBtn) {
-      hiddenToggleBtn.addEventListener("click", () => {
+      hiddenToggleBtn.addEventListener("click", (e) => {
+        if (!e.isTrusted) return;
         includeHidden = !includeHidden;
         hiddenToggleBtn.classList.toggle("active", includeHidden);
         hiddenToggleBtn.setAttribute("aria-pressed", String(includeHidden));
@@ -971,6 +1010,7 @@ ${noteLine}` : noteLine;
       });
     }
     keyHandler = (e) => {
+      if (!e.isTrusted) return;
       if (currentView === "update") {
         if (e.key === "Escape") {
           e.preventDefault();
@@ -1114,6 +1154,7 @@ ${noteLine}` : noteLine;
   }
   var isModalOpening = false;
   var lastToggleTimestamp = 0;
+  var modalShadowRoots = /* @__PURE__ */ new WeakMap();
   function toggleModal() {
     if (!isExtensionContextValid()) {
       console.warn("[App Directory Companion] Extension was reloaded. Please refresh this page.");
@@ -1126,7 +1167,7 @@ ${noteLine}` : noteLine;
     lastToggleTimestamp = now;
     const existingHost = document.getElementById("app-directory-modal-host");
     if (existingHost) {
-      const backdrop = existingHost.shadowRoot?.querySelector(".ad-modal-backdrop");
+      const backdrop = modalShadowRoots.get(existingHost)?.querySelector(".ad-modal-backdrop");
       if (backdrop) {
         backdrop.classList.remove("ad-visible");
         setTimeout(() => existingHost.remove(), 200);
@@ -1160,7 +1201,8 @@ ${noteLine}` : noteLine;
     document.querySelectorAll("#app-directory-modal-host").forEach((node) => node.remove());
     const host = document.createElement("div");
     host.id = "app-directory-modal-host";
-    const shadow = host.attachShadow({ mode: "open" });
+    const shadow = host.attachShadow({ mode: "closed" });
+    modalShadowRoots.set(host, shadow);
     const styleEl = document.createElement("style");
     styleEl.textContent = modal_default;
     shadow.appendChild(styleEl);
@@ -1221,7 +1263,10 @@ ${noteLine}` : noteLine;
             </div>
           </div>
           <div class="ad-collections-picker" id="ad-collections-picker">
-            ${availableFolders.length > 0 ? availableFolders.map((f) => `<button type="button" class="ad-collection-pill" data-folder-id="${escapeHtml(f.id)}" style="${f.color ? `--ad-col-color:${escapeHtml(f.color)};` : ""}"><span>${escapeHtml(f.icon || "\u{1F4C1}")}</span><span>${escapeHtml(f.name)}</span></button>`).join("") : '<span class="ad-collections-empty">No collections created yet</span>'}
+            ${availableFolders.length > 0 ? availableFolders.map((f) => {
+      const safeColor = sanitizeHexColor(f.color, "");
+      return `<button type="button" class="ad-collection-pill" data-folder-id="${escapeHtml(f.id)}" style="${safeColor ? `--ad-col-color:${safeColor};` : ""}"><span>${escapeHtml(f.icon || "\u{1F4C1}")}</span><span>${escapeHtml(f.name)}</span></button>`;
+    }).join("") : '<span class="ad-collections-empty">No collections created yet</span>'}
           </div>
         </div>
 
@@ -1264,54 +1309,6 @@ ${noteLine}` : noteLine;
         </div>
       </div>
 
-      <!-- Settings Drawer -->
-      <div class="ad-settings-drawer" id="ad-settings-drawer">
-        <div class="ad-settings-header">
-          <div class="ad-settings-title">\u2699\uFE0F Companion AI Settings</div>
-          <button type="button" class="ad-icon-btn" id="ad-settings-close-btn" title="Back">\u2715</button>
-        </div>
-        <div class="ad-settings-body">
-          <div class="ad-form-group">
-            <label class="ad-form-label" for="ad-gemini-key-input">Google Gemini API Key (Free)</label>
-            <input type="password" id="ad-gemini-key-input" class="ad-input" placeholder="AIzaSy..." spellcheck="false">
-            <div class="ad-settings-hint">
-              Get a free API key at <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener">Google AI Studio</a>. No credit card required.
-            </div>
-          </div>
-
-          <div class="ad-form-group">
-            <label class="ad-form-label" for="ad-gemini-model-select">Gemini Model</label>
-            <select id="ad-gemini-model-select" class="ad-select">
-              <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Default - Fast & Free)</option>
-              <option value="gemini-3.8-flash">Gemini 3.8 Flash (Latest Flash)</option>
-              <option value="gemini-3.6-flash">Gemini 3.6 Flash (Standard Flash)</option>
-            </select>
-          </div>
-
-          <div class="ad-form-group">
-            <label class="ad-form-label" for="ad-brave-key-input">Brave Search API Key (Optional Fallback)</label>
-            <input type="password" id="ad-brave-key-input" class="ad-input" placeholder="BSA..." spellcheck="false">
-            <div class="ad-settings-hint">
-              Used only when page text is sparse/auth-walled. Free tier (2,000 queries/mo) at <a href="https://brave.com/search/api/" target="_blank" rel="noopener">Brave Search API</a>.
-            </div>
-          </div>
-
-          <label class="ad-checkbox-row">
-            <input type="checkbox" id="ad-autoclassify-check" checked>
-            <span>Auto-classify categories on opening modal</span>
-          </label>
-
-          <label class="ad-checkbox-row">
-            <input type="checkbox" id="ad-decision-fastpath-check" checked>
-            <span>Use Gemini Decision 2 fast-path before Flash</span>
-          </label>
-        </div>
-        <div class="ad-settings-footer">
-          <button type="button" class="ad-btn ad-btn-secondary" id="ad-settings-cancel-btn">Cancel</button>
-          <button type="button" class="ad-btn ad-btn-primary" id="ad-settings-save-btn">Save Settings</button>
-        </div>
-      </div>
-
       <!-- Duplicate Suggestion Drawer (Right Side Panel) -->
       ${matchedEntry ? `
       <div class="ad-duplicate-drawer" id="ad-duplicate-drawer">
@@ -1328,11 +1325,11 @@ ${noteLine}` : noteLine;
           <div class="ad-duplicate-card">
             <div class="ad-duplicate-card-header">
               <div class="ad-duplicate-card-icon">
-                ${matchedEntry.iconUrl ? `<img src="${escapeHtml(matchedEntry.iconUrl)}" alt="">` : matchedEntry.icon || "\u{1F4C1}"}
+                ${matchedEntry.iconUrl ? `<img src="${escapeHtml(matchedEntry.iconUrl)}" alt="">` : escapeHtml(matchedEntry.icon || "\u{1F4C1}")}
               </div>
               <div class="ad-duplicate-card-meta">
                 <div class="ad-duplicate-entry-title">${escapeHtml(matchedEntry.name || "Untitled")}</div>
-                <a class="ad-duplicate-entry-url" href="${escapeHtml(matchedEntry.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(matchedEntry.url)}</a>
+                ${isSafeHttpUrl(matchedEntry.url) ? `<a class="ad-duplicate-entry-url" href="${escapeHtml(matchedEntry.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(matchedEntry.url)}</a>` : `<span class="ad-duplicate-entry-url">${escapeHtml(matchedEntry.url)}</span>`}
               </div>
             </div>
             <div class="ad-duplicate-details">
@@ -1608,7 +1605,6 @@ ${noteLine}` : noteLine;
       if (duplicateDrawer) duplicateDrawer.classList.remove("ad-show");
     };
     const openDuplicateDrawer = () => {
-      closeSettings();
       if (duplicateDrawer) duplicateDrawer.classList.add("ad-show");
     };
     if (duplicateBannerBtn) duplicateBannerBtn.addEventListener("click", openDuplicateDrawer);
@@ -1616,80 +1612,24 @@ ${noteLine}` : noteLine;
     if (duplicateDismissBtn) duplicateDismissBtn.addEventListener("click", closeDuplicateDrawer);
     if (matchedEntry && duplicateDrawer) {
       setTimeout(() => {
-        if (!settingsDrawer?.classList.contains("ad-show")) {
-          openDuplicateDrawer();
-        }
+        openDuplicateDrawer();
       }, 280);
     }
-    const settingsDrawer = shadow.getElementById("ad-settings-drawer");
     const settingsToggleBtn = shadow.getElementById("ad-settings-toggle-btn");
-    const settingsCloseBtn = shadow.getElementById("ad-settings-close-btn");
-    const settingsCancelBtn = shadow.getElementById("ad-settings-cancel-btn");
-    const settingsSaveBtn = shadow.getElementById("ad-settings-save-btn");
-    const geminiKeyInput = shadow.getElementById("ad-gemini-key-input");
-    const geminiModelSelect = shadow.getElementById("ad-gemini-model-select");
-    const braveKeyInput = shadow.getElementById("ad-brave-key-input");
-    const autoclassifyCheck = shadow.getElementById("ad-autoclassify-check");
-    const decisionFastPathCheck = shadow.getElementById("ad-decision-fastpath-check");
-    let lastLoadedSettings = null;
     const openSettings = () => {
       closeDuplicateDrawer();
-      if (!settingsDrawer) return;
-      chrome.runtime.sendMessage({ type: "GET_SETTINGS" }, (s) => {
-        if (!isExtensionContextValid() || chrome.runtime.lastError) return;
-        lastLoadedSettings = s;
-        if (geminiKeyInput && s) geminiKeyInput.value = s.geminiApiKey || "";
-        if (geminiModelSelect && s) {
-          const models = Array.isArray(s.discoveredModels) && s.discoveredModels.length > 0 ? s.discoveredModels : [
-            { name: "gemini-3.5-flash-lite", displayName: "Gemini 3.5 Flash-Lite" },
-            { name: "gemini-3.8-flash", displayName: "Gemini 3.8 Flash" },
-            { name: "gemini-3.6-flash", displayName: "Gemini 3.6 Flash" },
-            { name: "gemini-2.5-flash-lite", displayName: "Gemini 2.5 Flash-Lite" }
-          ];
-          geminiModelSelect.innerHTML = "";
-          models.forEach((m) => {
-            const opt = document.createElement("option");
-            opt.value = m.name;
-            opt.textContent = `${m.displayName || m.name} (${m.name})`;
-            if (m.name === (s.geminiModel || "gemini-3.5-flash-lite")) {
-              opt.selected = true;
-            }
-            geminiModelSelect.appendChild(opt);
-          });
-        }
-        if (braveKeyInput && s) braveKeyInput.value = s.braveApiKey || "";
-        if (autoclassifyCheck && s) autoclassifyCheck.checked = s.autoClassify !== false;
-        if (decisionFastPathCheck && s) decisionFastPathCheck.checked = s.useDecisionFastPath !== false;
-        settingsDrawer.classList.add("ad-show");
-      });
-    };
-    const closeSettings = () => {
-      if (settingsDrawer) settingsDrawer.classList.remove("ad-show");
-    };
-    if (settingsToggleBtn) settingsToggleBtn.addEventListener("click", openSettings);
-    if (settingsCloseBtn) settingsCloseBtn.addEventListener("click", closeSettings);
-    if (settingsCancelBtn) settingsCancelBtn.addEventListener("click", closeSettings);
-    if (settingsSaveBtn) {
-      settingsSaveBtn.addEventListener("click", () => {
-        const newSettings = {
-          geminiApiKey: geminiKeyInput?.value.trim() || "",
-          geminiModel: geminiModelSelect?.value || "gemini-3.5-flash-lite",
-          geminiFallbackModels: lastLoadedSettings?.geminiFallbackModels || ["gemini-3.8-flash"],
-          discoveredModels: lastLoadedSettings?.discoveredModels,
-          braveApiKey: braveKeyInput?.value.trim() || "",
-          autoClassify: autoclassifyCheck?.checked ?? true,
-          useDecisionFastPath: decisionFastPathCheck?.checked ?? true,
-          decisionConfidenceThreshold: lastLoadedSettings?.decisionConfidenceThreshold ?? 0.75
-        };
-        chrome.runtime.sendMessage({ type: "SAVE_SETTINGS", settings: newSettings }, () => {
-          if (!isExtensionContextValid() || chrome.runtime.lastError) return;
-          closeSettings();
-          if (newSettings.geminiApiKey) {
-            if (selectedCategories.length === 0) {
-              runClassification(false);
-            }
-          }
+      if (!isExtensionContextValid()) return;
+      try {
+        chrome.runtime.sendMessage({ type: "OPEN_OPTIONS_PAGE" }, () => {
+          void chrome.runtime?.lastError;
         });
+      } catch (_) {
+      }
+    };
+    if (settingsToggleBtn) {
+      settingsToggleBtn.addEventListener("click", (e) => {
+        if (!e.isTrusted) return;
+        openSettings();
       });
     }
     const classifyBadge = shadow.getElementById("ad-classify-badge");
@@ -1854,7 +1794,8 @@ ${chainLines}
       }
     };
     if (classifyBadge) {
-      classifyBadge.addEventListener("click", () => {
+      classifyBadge.addEventListener("click", (e) => {
+        if (!e.isTrusted) return;
         if (classifyBadge.classList.contains("ad-badge-setup") || classifyBadge.classList.contains("ad-badge-error")) {
           openSettings();
         } else if (reasoningCard && reasoningCard.textContent) {
@@ -1864,39 +1805,46 @@ ${chainLines}
     }
     if (reclassifyBtn) {
       reclassifyBtn.addEventListener("click", (e) => {
+        if (!e.isTrusted) return;
         const forceSearch = e.altKey || e.shiftKey;
         runClassification(forceSearch);
       });
     }
     try {
-      chrome.runtime.sendMessage({ type: "GET_SETTINGS" }, (s) => {
-        if (!isExtensionContextValid() || chrome.runtime.lastError) return;
-        if (s && s.geminiApiKey) {
-          if (reclassifyBtn) reclassifyBtn.style.display = "inline-flex";
-          if (matchedEntry) {
-            if (classifyBadge) {
-              classifyBadge.className = "ad-classify-badge ad-badge-duplicate";
-              classifyBadge.innerHTML = "\u2139\uFE0F Already Saved (Use \u21BB to Classify)";
-              classifyBadge.title = "Page is already saved in App Directory. Auto AI tagging skipped to save quota. Click \u21BB (reload button) to classify anyway.";
+      chrome.runtime.sendMessage(
+        { type: "GET_AI_STATUS" },
+        (s) => {
+          if (!isExtensionContextValid() || chrome.runtime.lastError) return;
+          if (s && s.hasGeminiApiKey) {
+            if (reclassifyBtn) reclassifyBtn.style.display = "inline-flex";
+            if (matchedEntry) {
+              if (classifyBadge) {
+                classifyBadge.className = "ad-classify-badge ad-badge-duplicate";
+                classifyBadge.innerHTML = "\u2139\uFE0F Already Saved (Use \u21BB to Classify)";
+                classifyBadge.title = "Page is already saved in App Directory. Auto AI tagging skipped to save quota. Click \u21BB (reload button) to classify anyway.";
+              }
+              if (reasoningCard) {
+                reasoningCard.textContent = "\u2139\uFE0F Auto-classification skipped because this page is already in your database. Click the reload button (\u21BB) to run AI classification anyway.";
+                reasoningCard.classList.add("ad-show");
+              }
+            } else if (s.autoClassify !== false) {
+              runClassification(false);
+            } else if (classifyBadge) {
+              classifyBadge.className = "ad-classify-badge ad-badge-dom";
+              classifyBadge.innerHTML = "\u2728 Run AI Tagging";
+              classifyBadge.title = "Click to classify categories using AI";
+              classifyBadge.addEventListener("click", (e) => {
+                if (!e.isTrusted) return;
+                runClassification(false);
+              }, { once: true });
             }
-            if (reasoningCard) {
-              reasoningCard.textContent = "\u2139\uFE0F Auto-classification skipped because this page is already in your database. Click the reload button (\u21BB) to run AI classification anyway.";
-              reasoningCard.classList.add("ad-show");
-            }
-          } else if (s.autoClassify !== false) {
-            runClassification(false);
           } else if (classifyBadge) {
-            classifyBadge.className = "ad-classify-badge ad-badge-dom";
-            classifyBadge.innerHTML = "\u2728 Run AI Tagging";
-            classifyBadge.title = "Click to classify categories using AI";
-            classifyBadge.addEventListener("click", () => runClassification(false), { once: true });
+            classifyBadge.className = "ad-classify-badge ad-badge-setup";
+            classifyBadge.innerHTML = "\u2699\uFE0F Setup AI";
+            classifyBadge.title = "Click to open Companion Settings and add your free Gemini API key";
           }
-        } else if (classifyBadge) {
-          classifyBadge.className = "ad-classify-badge ad-badge-setup";
-          classifyBadge.innerHTML = "\u2699\uFE0F Setup AI";
-          classifyBadge.title = "Click to enter your free Gemini API key";
         }
-      });
+      );
     } catch (_) {
     }
     const saveBtn = shadow.getElementById("ad-save-btn");
@@ -1934,6 +1882,10 @@ ${chainLines}
       }
       const name = nameInput?.value.trim() || initialTitle;
       const url = urlInput?.value.trim() || initialUrl;
+      if (!isSafeHttpUrl(url)) {
+        showSaveError("\u26A0\uFE0F Only http:// and https:// URLs can be saved.");
+        return;
+      }
       const cleanFolderIds = [...selectedFolderIds];
       const description = descInput?.value.trim() || "";
       const newBookmark = {
@@ -2000,8 +1952,14 @@ ${chainLines}
         showSaveError(`\u26A0\uFE0F ${err?.message || "Failed to send save request"}`);
       }
     };
-    if (saveBtn) saveBtn.addEventListener("click", doSave);
+    if (saveBtn) {
+      saveBtn.addEventListener("click", (e) => {
+        if (!e.isTrusted) return;
+        doSave();
+      });
+    }
     keyHandler = (e) => {
+      if (!e.isTrusted) return;
       const isCtrlEnter = (e.ctrlKey || e.metaKey) && (e.key === "Enter" || e.code === "Enter" || e.code === "NumpadEnter");
       if (isCtrlEnter) {
         e.preventDefault();
@@ -2015,12 +1973,6 @@ ${chainLines}
           e.preventDefault();
           e.stopPropagation();
           popup.classList.remove("ad-show");
-          return;
-        }
-        if (settingsDrawer && settingsDrawer.classList.contains("ad-show")) {
-          e.preventDefault();
-          e.stopPropagation();
-          closeSettings();
           return;
         }
         e.preventDefault();
@@ -2055,6 +2007,7 @@ ${chainLines}
     }
   };
   function handlePageShortcut(e) {
+    if (!e.isTrusted) return;
     if (!isExtensionContextValid()) {
       if (typeof window.__APP_DIRECTORY_CLEANUP__ === "function") {
         window.__APP_DIRECTORY_CLEANUP__();

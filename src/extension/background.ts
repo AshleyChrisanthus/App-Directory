@@ -2,6 +2,7 @@
 
 import { TAXONOMY_SYSTEM_PROMPT, buildTaxonomyUserPrompt } from './taxonomy';
 import { getEntryFolderIds } from '../utils/collections';
+import { isSafeHttpUrl } from './pageUtils';
 import {
   classifyWithDecisionsApi,
   GEMINI_DECISION_MODEL,
@@ -113,16 +114,60 @@ async function countOpenAppDirectoryTabs(): Promise<number> {
 // ── Tab Identification Helpers ────────────────────────────
 function isAppDirectoryTab(url?: string, title?: string): boolean {
   if (!url) return false;
-  const u = url.toLowerCase();
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+
   const t = (title || '').toLowerCase();
-  const isFile =
-    u.startsWith('file://') &&
-    (u.includes('app%20directory') || u.includes('app-directory') || u.endsWith('index.html') || t.includes('app directory'));
-  const isLocalhost =
-    (u.includes('localhost:') || u.includes('127.0.0.1:')) &&
-    (t.includes('app directory') || u.includes('index.html'));
-  const isHosted = u.includes('smooth-harbor-jsy6.here.now');
-  return isFile || isLocalhost || isHosted;
+  const lowerPath = parsed.pathname.toLowerCase();
+
+  if (parsed.protocol === 'https:' && parsed.hostname === 'smooth-harbor-jsy6.here.now') {
+    return true;
+  }
+
+  if (
+    (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+    (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') &&
+    t.includes('app directory')
+  ) {
+    return true;
+  }
+
+  if (
+    parsed.protocol === 'file:' &&
+    (lowerPath.includes('app%20directory') ||
+      lowerPath.includes('app-directory') ||
+      (lowerPath.endsWith('/index.html') && t.includes('app directory')))
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+function isSameExtensionSender(sender?: chrome.runtime.MessageSender): boolean {
+  return Boolean(sender && sender.id && sender.id === chrome.runtime.id);
+}
+
+function isExtensionPageSender(sender?: chrome.runtime.MessageSender): boolean {
+  if (!isSameExtensionSender(sender)) return false;
+  const senderUrl = sender?.url || '';
+  if (!senderUrl) return false;
+  try {
+    const extBase = chrome.runtime.getURL('');
+    return Boolean(extBase && senderUrl.startsWith(extBase));
+  } catch {
+    return false;
+  }
+}
+
+function isTrustedAppDirectorySender(sender?: chrome.runtime.MessageSender): boolean {
+  if (!isSameExtensionSender(sender)) return false;
+  if (isExtensionPageSender(sender)) return true;
+  return isAppDirectoryTab(sender?.url || sender?.tab?.url, sender?.tab?.title);
 }
 
 // ── Auto-Upgrade Open Tabs on Install/Reload ──────────────
@@ -248,11 +293,53 @@ chrome.commands.onCommand.addListener((command) => {
 });
 
 // ── Message Router ───────────────────────────────────────
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || typeof message !== 'object') return false;
   const safeSendResponse = createSafeSendResponse(sendResponse);
 
+  if (!isSameExtensionSender(sender)) {
+    safeSendResponse({ success: false, error: 'UNAUTHORIZED_SENDER' });
+    return false;
+  }
+
   switch (message.type) {
+    case 'OPEN_OPTIONS_PAGE': {
+      try {
+        chrome.runtime.openOptionsPage();
+        safeSendResponse({ success: true });
+      } catch (err: any) {
+        safeSendResponse({ success: false, error: err?.message || 'Failed to open options page' });
+      }
+      return false;
+    }
+
+    case 'GET_AI_STATUS': {
+      (async () => {
+        try {
+          const res = await chrome.storage.local.get([
+            STORAGE_KEYS.SETTINGS_GEMINI_KEY,
+            STORAGE_KEYS.SETTINGS_BRAVE_KEY,
+            STORAGE_KEYS.SETTINGS_AUTO_CLASSIFY,
+            STORAGE_KEYS.SETTINGS_USE_DECISION_FAST_PATH
+          ]);
+          safeSendResponse({
+            hasGeminiApiKey: Boolean(String(res[STORAGE_KEYS.SETTINGS_GEMINI_KEY] || '').trim()),
+            hasBraveApiKey: Boolean(String(res[STORAGE_KEYS.SETTINGS_BRAVE_KEY] || '').trim()),
+            autoClassify: res[STORAGE_KEYS.SETTINGS_AUTO_CLASSIFY] !== false,
+            useDecisionFastPath: res[STORAGE_KEYS.SETTINGS_USE_DECISION_FAST_PATH] !== false
+          });
+        } catch (err: any) {
+          safeSendResponse({
+            hasGeminiApiKey: false,
+            hasBraveApiKey: false,
+            autoClassify: true,
+            useDecisionFastPath: true
+          });
+        }
+      })();
+      return true;
+    }
+
     case 'GET_APP_DIRECTORY_STATE': {
       (async () => {
         try {
@@ -280,6 +367,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     }
 
     case 'CACHE_APP_DIRECTORY_STATE': {
+      if (!isTrustedAppDirectorySender(sender)) {
+        safeSendResponse({ success: false, error: 'UNAUTHORIZED_SENDER' });
+        return false;
+      }
       (async () => {
         try {
           const toSet: Record<string, any> = {
@@ -307,6 +398,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     }
 
     case 'GET_SETTINGS': {
+      if (!isExtensionPageSender(sender) && !isTrustedAppDirectorySender(sender)) {
+        safeSendResponse({ success: false, error: 'UNAUTHORIZED_SENDER' });
+        return false;
+      }
       (async () => {
         try {
           const res = await chrome.storage.local.get([
@@ -356,6 +451,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     }
 
     case 'SAVE_SETTINGS': {
+      if (!isExtensionPageSender(sender) && !isTrustedAppDirectorySender(sender)) {
+        safeSendResponse({ success: false, error: 'UNAUTHORIZED_SENDER' });
+        return false;
+      }
       (async () => {
         try {
           const s = message.settings || {};
@@ -401,6 +500,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     }
 
     case 'GET_PENDING_BOOKMARKS': {
+      if (!isTrustedAppDirectorySender(sender)) {
+        safeSendResponse({ success: false, error: 'UNAUTHORIZED_SENDER' });
+        return false;
+      }
       const origin = typeof message.origin === 'string' ? message.origin : '';
       (async () => {
         try {
@@ -440,6 +543,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     }
 
     case 'MARK_PENDING_INGESTED': {
+      if (!isTrustedAppDirectorySender(sender)) {
+        safeSendResponse({ success: false, error: 'UNAUTHORIZED_SENDER' });
+        return false;
+      }
       const origin = typeof message.origin === 'string' ? message.origin : '';
       const entryIds: string[] = Array.isArray(message.entryIds) ? message.entryIds : [];
 
@@ -489,6 +596,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     }
 
     case 'CLEAR_PENDING_BOOKMARKS': {
+      if (!isTrustedAppDirectorySender(sender)) {
+        safeSendResponse({ success: false, error: 'UNAUTHORIZED_SENDER' });
+        return false;
+      }
       (async () => {
         try {
           await chrome.storage.local.set({ [STORAGE_KEYS.PENDING_BOOKMARKS]: [] });
@@ -507,6 +618,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           const entry = message.entry;
           if (!entry) {
             safeSendResponse({ success: false, error: 'No entry provided' });
+            return;
+          }
+          if (!isSafeHttpUrl(entry.url)) {
+            safeSendResponse({ success: false, error: 'Unsupported URL scheme' });
             return;
           }
 
@@ -606,6 +721,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             safeSendResponse({ success: false, error: 'Invalid bookmark update payload' });
             return;
           }
+          if (!isSafeHttpUrl(update.url)) {
+            safeSendResponse({ success: false, error: 'Unsupported URL scheme' });
+            return;
+          }
 
           const pendingCount = await enqueuePendingItem('update', update, true);
 
@@ -665,11 +784,15 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     }
 
     case 'OPEN_BOOKMARK_URL': {
-      const url = typeof message.url === 'string' ? message.url : '';
+      const url = typeof message.url === 'string' ? message.url.trim() : '';
       const mode = message.mode; // 'current' | 'new-tab' | 'background-tab'
       const id = typeof message.id === 'string' ? message.id : '';
       if (!url) {
         safeSendResponse({ success: false, error: 'No URL provided' });
+        return false;
+      }
+      if (!isSafeHttpUrl(url)) {
+        safeSendResponse({ success: false, error: 'Unsupported URL scheme' });
         return false;
       }
 
@@ -707,7 +830,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         } catch (_) {}
       })();
 
-      const senderTab = _sender.tab;
+      const senderTab = sender.tab;
       if (mode === 'current') {
         if (senderTab && typeof senderTab.id === 'number') {
           chrome.tabs.update(senderTab.id, { url });
@@ -739,6 +862,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
 // ── Streamed Port Connection for Real-Time State Badging ──
 chrome.runtime.onConnect.addListener((port) => {
+  if (!isSameExtensionSender(port.sender)) {
+    try {
+      port.disconnect();
+    } catch (_) {}
+    return;
+  }
   if (port.name === 'ad-classify') {
     port.onMessage.addListener(async (msg) => {
       if (!msg || msg.type !== 'START_CLASSIFY') return;
