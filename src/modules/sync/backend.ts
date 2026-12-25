@@ -1,4 +1,56 @@
 import type { EncryptedVaultEnvelope, SyncConfig } from './types';
+import { deriveVaultAuthToken } from './crypto';
+
+const VAULT_ID_REGEX = /^[A-Za-z0-9_-]{8,64}$/;
+const SECRET_KEY_REGEX = /^[A-Za-z0-9_-]{16,128}$/;
+
+export function validateVaultId(rawVaultId: string): string {
+  const clean = (rawVaultId || '').trim();
+  if (!VAULT_ID_REGEX.test(clean)) {
+    throw new Error('Invalid Vault ID format. Expected 8-64 alphanumeric, underscore, or hyphen characters.');
+  }
+  return clean;
+}
+
+export function validateSecretKey(rawKey: string): string {
+  const clean = (rawKey || '').trim();
+  if (!SECRET_KEY_REGEX.test(clean)) {
+    throw new Error('Invalid Secret Key format. Expected a valid Base64URL key.');
+  }
+  return clean;
+}
+
+export function validateSyncEndpoint(rawEndpoint: string): string {
+  const clean = (rawEndpoint || '').trim().replace(/\/+$/, '');
+  if (!clean) {
+    throw new Error('Sync server endpoint is required.');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(clean);
+  } catch {
+    throw new Error('Sync server endpoint must be a valid URL.');
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('Sync server endpoint must not include embedded credentials.');
+  }
+  const isLocalTarget = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+  const isLocalRuntime =
+    typeof window === 'undefined' ||
+    window.location.protocol === 'file:' ||
+    window.location.hostname === 'localhost' ||
+    window.location.hostname === '127.0.0.1';
+
+  if (parsed.protocol === 'https:') {
+    // Allowed everywhere
+  } else if (parsed.protocol === 'http:' && isLocalTarget && isLocalRuntime) {
+    // Allowed only for local development loopback
+  } else {
+    throw new Error('Sync server endpoint must use https:// (or http://localhost during local development).');
+  }
+
+  return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '');
+}
 
 export interface CloudLockerAdapter {
   get(vaultId: string): Promise<EncryptedVaultEnvelope | null>;
@@ -127,10 +179,12 @@ export class RestfulApiRelayLocker implements CloudLockerAdapter {
 export class CustomWorkerLocker implements CloudLockerAdapter {
   private endpoint: string;
   private authHeader?: string;
+  private secretKey?: string;
 
-  constructor(endpoint: string, authHeader?: string) {
+  constructor(endpoint: string, authHeader?: string, secretKey?: string) {
     this.endpoint = (endpoint || '').trim().replace(/\/+$/, '');
     this.authHeader = authHeader;
+    this.secretKey = secretKey;
   }
 
   private assertEndpoint(): string {
@@ -139,10 +193,10 @@ export class CustomWorkerLocker implements CloudLockerAdapter {
         'Sync server endpoint is not configured. Open Cloud Sync settings and enter your Cloudflare Worker URL.'
       );
     }
-    return this.endpoint;
+    return validateSyncEndpoint(this.endpoint);
   }
 
-  private getHeaders(): HeadersInit {
+  private async getHeaders(): Promise<HeadersInit> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       'X-App-Client': 'AppDirectory-E2EE-v1'
@@ -151,6 +205,9 @@ export class CustomWorkerLocker implements CloudLockerAdapter {
       headers['Authorization'] = this.authHeader.startsWith('Bearer ')
         ? this.authHeader
         : `Bearer ${this.authHeader}`;
+    } else if (this.secretKey) {
+      const derivedToken = await deriveVaultAuthToken(this.secretKey);
+      headers['Authorization'] = `Bearer ${derivedToken}`;
     }
     return headers;
   }
@@ -162,9 +219,10 @@ export class CustomWorkerLocker implements CloudLockerAdapter {
     const timer = setTimeout(() => controller.abort(), 10000);
 
     try {
+      const headers = await this.getHeaders();
       const res = await fetch(url, {
         method: 'GET',
-        headers: this.getHeaders(),
+        headers,
         signal: controller.signal
       });
 
@@ -194,9 +252,10 @@ export class CustomWorkerLocker implements CloudLockerAdapter {
     const timer = setTimeout(() => controller.abort(), 10000);
 
     try {
+      const headers = await this.getHeaders();
       const res = await fetch(url, {
         method: 'PUT',
-        headers: this.getHeaders(),
+        headers,
         body: JSON.stringify(envelope),
         signal: controller.signal
       });
@@ -300,6 +359,6 @@ export function createLockerAdapter(config: SyncConfig): CloudLockerAdapter {
   }
 
   const endpoint = (config.customEndpoint || DEFAULT_CLOUDFLARE_WORKER_URL || '').trim();
-  return new CustomWorkerLocker(endpoint, config.customAuthHeader);
+  return new CustomWorkerLocker(endpoint, config.customAuthHeader, config.secretKey);
 }
 

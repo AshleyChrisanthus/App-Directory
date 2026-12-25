@@ -8381,30 +8381,6 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
         }
       },
       {
-        id: "action-lock-app",
-        type: "action",
-        title: "Lock App Directory",
-        subtitle: "Lock with Master Passcode immediately",
-        icon: "\u{1F512}",
-        badge: "Security",
-        keywords: ["lock", "passcode", "password", "security", "protect"],
-        run: () => {
-          if (callbacks.lockApp) callbacks.lockApp();
-        }
-      },
-      {
-        id: "action-security-settings",
-        type: "action",
-        title: "Master Passcode Security Settings",
-        subtitle: "Configure, change, or remove your app master passcode",
-        icon: "\u{1F6E1}\uFE0F",
-        badge: "Security",
-        keywords: ["security", "passcode", "password", "pin", "lock", "settings"],
-        run: () => {
-          if (callbacks.openSecurityModal) callbacks.openSecurityModal();
-        }
-      },
-      {
         id: "action-open-settings",
         type: "action",
         title: "Settings",
@@ -9455,365 +9431,6 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
     reader.readAsText(file);
   }
 
-  // src/modules/security/passcode.ts
-  var SECURITY_STORAGE_KEY = "appDirectory_security";
-  var SESSION_UNLOCKED_KEY = "appDirectory_session_unlocked";
-  var REMEMBER_TOKEN_KEY = "appDirectory_remember_token";
-  function bufToHex(buf) {
-    return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
-  }
-  function generateRandomHex(bytes = 16) {
-    const arr = new Uint8Array(bytes);
-    if (typeof window !== "undefined" && window.crypto) {
-      window.crypto.getRandomValues(arr);
-    } else {
-      for (let i = 0; i < bytes; i++) arr[i] = Math.floor(Math.random() * 256);
-    }
-    return bufToHex(arr.buffer);
-  }
-  async function hashPasscode(passcode, salt) {
-    const enc = new TextEncoder();
-    const data = enc.encode(passcode + ":" + salt);
-    if (typeof crypto !== "undefined" && crypto.subtle) {
-      const hashBuf = await crypto.subtle.digest("SHA-256", data);
-      return bufToHex(hashBuf);
-    }
-    let hash = 0;
-    const str = passcode + ":" + salt;
-    for (let i = 0; i < str.length; i++) {
-      hash = (hash << 5) - hash + str.charCodeAt(i);
-      hash |= 0;
-    }
-    return Math.abs(hash).toString(16).padStart(32, "0");
-  }
-  function getSecurityConfig() {
-    try {
-      const raw = localStorage.getItem(SECURITY_STORAGE_KEY);
-      if (!raw) return null;
-      return JSON.parse(raw);
-    } catch (_) {
-      return null;
-    }
-  }
-  function isPasscodeEnabled() {
-    const cfg = getSecurityConfig();
-    return !!(cfg && cfg.enabled && cfg.hash && cfg.salt);
-  }
-  function isAppUnlocked() {
-    if (!isPasscodeEnabled()) return true;
-    try {
-      if (sessionStorage.getItem(SESSION_UNLOCKED_KEY) === "true") {
-        return true;
-      }
-    } catch (_) {
-    }
-    try {
-      const cfg = getSecurityConfig();
-      const token = localStorage.getItem(REMEMBER_TOKEN_KEY);
-      if (cfg && cfg.rememberToken && token && cfg.rememberToken === token) {
-        return true;
-      }
-    } catch (_) {
-    }
-    return false;
-  }
-  async function setupPasscode(passcode, rememberDevice = true) {
-    const salt = generateRandomHex(16);
-    const hash = await hashPasscode(passcode, salt);
-    const rememberToken = rememberDevice ? generateRandomHex(24) : void 0;
-    const cfg = {
-      enabled: true,
-      salt,
-      hash,
-      rememberToken
-    };
-    localStorage.setItem(SECURITY_STORAGE_KEY, JSON.stringify(cfg));
-    sessionStorage.setItem(SESSION_UNLOCKED_KEY, "true");
-    if (rememberToken) {
-      localStorage.setItem(REMEMBER_TOKEN_KEY, rememberToken);
-    } else {
-      localStorage.removeItem(REMEMBER_TOKEN_KEY);
-    }
-  }
-  async function verifyPasscode(passcode) {
-    const cfg = getSecurityConfig();
-    if (!cfg || !cfg.enabled) return true;
-    const testHash = await hashPasscode(passcode, cfg.salt);
-    return testHash === cfg.hash;
-  }
-  async function unlockWithPasscode(passcode, rememberDevice = false) {
-    const isValid = await verifyPasscode(passcode);
-    if (!isValid) return false;
-    const cfg = getSecurityConfig();
-    if (cfg) {
-      sessionStorage.setItem(SESSION_UNLOCKED_KEY, "true");
-      if (rememberDevice) {
-        const token = cfg.rememberToken || generateRandomHex(24);
-        cfg.rememberToken = token;
-        localStorage.setItem(SECURITY_STORAGE_KEY, JSON.stringify(cfg));
-        localStorage.setItem(REMEMBER_TOKEN_KEY, token);
-      }
-    }
-    return true;
-  }
-  function lockApp() {
-    try {
-      sessionStorage.removeItem(SESSION_UNLOCKED_KEY);
-      localStorage.removeItem(REMEMBER_TOKEN_KEY);
-    } catch (_) {
-    }
-  }
-  function disablePasscode() {
-    try {
-      localStorage.removeItem(SECURITY_STORAGE_KEY);
-      localStorage.removeItem(REMEMBER_TOKEN_KEY);
-      sessionStorage.removeItem(SESSION_UNLOCKED_KEY);
-    } catch (_) {
-    }
-  }
-  var unlockedCallback = null;
-  var lockedCallback = null;
-  function showLockScreen() {
-    const overlay = document.getElementById("appLockOverlay");
-    const input = document.getElementById("lockPasscodeInput");
-    const errorMsg = document.getElementById("lockErrorMsg");
-    if (overlay) {
-      overlay.style.display = "flex";
-      document.body.classList.add("app-is-locked");
-    }
-    if (errorMsg) {
-      errorMsg.style.display = "none";
-      errorMsg.textContent = "";
-    }
-    if (input) {
-      input.value = "";
-      setTimeout(() => input.focus(), 100);
-    }
-    if (lockedCallback) {
-      lockedCallback();
-    }
-  }
-  function hideLockScreen() {
-    const overlay = document.getElementById("appLockOverlay");
-    if (overlay) {
-      overlay.style.display = "none";
-      document.body.classList.remove("app-is-locked");
-    }
-    if (unlockedCallback) {
-      unlockedCallback();
-    }
-  }
-  function openSecurityModal() {
-    const modal = document.getElementById("securityModalBackdrop");
-    const statusBox = document.getElementById("securityCurrentStatus");
-    const currentGroup = document.getElementById("currentPasscodeGroup");
-    const currentInput = document.getElementById("currentPasscodeInput");
-    const newInput = document.getElementById("newPasscodeInput");
-    const confirmInput = document.getElementById("confirmPasscodeInput");
-    const disableBtn = document.getElementById("disablePasscodeBtn");
-    const errorEl = document.getElementById("securityModalError");
-    if (!modal) return;
-    const enabled = isPasscodeEnabled();
-    if (statusBox) {
-      if (enabled) {
-        statusBox.innerHTML = '<span class="status-badge active">\u{1F512} Master Passcode Active</span><p class="status-desc">Your app is protected. You can change or remove your passcode below.</p>';
-      } else {
-        statusBox.innerHTML = '<span class="status-badge inactive">\u{1F513} No Passcode Configured</span><p class="status-desc">Anyone who accesses this URL can view your bookmarks. Set a master passcode to restrict access.</p>';
-      }
-    }
-    if (currentGroup) {
-      currentGroup.style.display = enabled ? "flex" : "none";
-    }
-    if (disableBtn) {
-      disableBtn.style.display = enabled ? "inline-block" : "none";
-    }
-    if (currentInput) currentInput.value = "";
-    if (newInput) newInput.value = "";
-    if (confirmInput) confirmInput.value = "";
-    if (errorEl) {
-      errorEl.style.display = "none";
-      errorEl.textContent = "";
-    }
-    modal.classList.add("active");
-    document.body.style.overflow = "hidden";
-    if (enabled && currentInput) {
-      setTimeout(() => currentInput.focus(), 100);
-    } else if (newInput) {
-      setTimeout(() => newInput.focus(), 100);
-    }
-  }
-  function closeSecurityModal() {
-    const modal = document.getElementById("securityModalBackdrop");
-    if (modal) {
-      modal.classList.remove("active");
-      document.body.style.overflow = "";
-    }
-  }
-  async function syncServerSecurityConfig() {
-    if (typeof window === "undefined") return;
-    if (window.location.protocol === "file:") return;
-    try {
-      const res = await fetch("./security-config.json?v=" + Date.now());
-      if (res.ok) {
-        const serverCfg = await res.json();
-        if (serverCfg && serverCfg.enabled && serverCfg.salt && serverCfg.hash) {
-          const localCfg = getSecurityConfig();
-          if (!localCfg || localCfg.hash !== serverCfg.hash || localCfg.salt !== serverCfg.salt || !localCfg.enabled) {
-            const updated = {
-              enabled: true,
-              salt: serverCfg.salt,
-              hash: serverCfg.hash,
-              rememberToken: localCfg && localCfg.hash === serverCfg.hash ? localCfg.rememberToken : void 0
-            };
-            localStorage.setItem(SECURITY_STORAGE_KEY, JSON.stringify(updated));
-            if (!updated.rememberToken) {
-              localStorage.removeItem(REMEMBER_TOKEN_KEY);
-              sessionStorage.removeItem(SESSION_UNLOCKED_KEY);
-            }
-          }
-        }
-      }
-    } catch (_) {
-    }
-  }
-  async function initPasscodeProtection(options) {
-    unlockedCallback = options.onUnlocked;
-    lockedCallback = options.onLocked;
-    await syncServerSecurityConfig();
-    const securityBtn = document.getElementById("securityLockBtn");
-    if (securityBtn) {
-      securityBtn.addEventListener("click", () => {
-        if (isPasscodeEnabled()) {
-          openSecurityModal();
-        } else {
-          openSecurityModal();
-        }
-      });
-    }
-    const form = document.getElementById("lockPasscodeForm");
-    const passInput = document.getElementById("lockPasscodeInput");
-    const rememberCheckbox = document.getElementById("lockRememberDeviceCheckbox");
-    const errorMsg = document.getElementById("lockErrorMsg");
-    const toggleVisibilityBtn = document.getElementById("lockToggleVisibilityBtn");
-    if (toggleVisibilityBtn && passInput) {
-      toggleVisibilityBtn.addEventListener("click", () => {
-        const isPassword = passInput.type === "password";
-        passInput.type = isPassword ? "text" : "password";
-        toggleVisibilityBtn.textContent = isPassword ? "\u{1F648}" : "\u{1F441}\uFE0F";
-      });
-    }
-    if (form && passInput) {
-      form.addEventListener("submit", async (e) => {
-        e.preventDefault();
-        const val = passInput.value.trim();
-        if (!val) return;
-        const remember = rememberCheckbox ? rememberCheckbox.checked : true;
-        const success = await unlockWithPasscode(val, remember);
-        if (success) {
-          hideLockScreen();
-          showToast("App Directory unlocked");
-        } else {
-          if (errorMsg) {
-            errorMsg.textContent = "Incorrect passcode. Please try again.";
-            errorMsg.style.display = "block";
-          }
-          const card = document.querySelector(".lock-card");
-          if (card) {
-            card.classList.remove("shake");
-            void card.offsetWidth;
-            card.classList.add("shake");
-          }
-          passInput.select();
-        }
-      });
-    }
-    const modalCloseBtn = document.getElementById("securityModalCloseBtn");
-    const modalCancelBtn = document.getElementById("securityModalCancelBtn");
-    const saveBtn = document.getElementById("savePasscodeBtn");
-    const disableBtn = document.getElementById("disablePasscodeBtn");
-    const modalBackdrop2 = document.getElementById("securityModalBackdrop");
-    const modalLockNowBtn = document.getElementById("modalLockNowBtn");
-    if (modalLockNowBtn) {
-      modalLockNowBtn.addEventListener("click", () => {
-        closeSecurityModal();
-        lockApp();
-        showLockScreen();
-        showToast("App Directory locked");
-      });
-    }
-    if (modalCloseBtn) modalCloseBtn.addEventListener("click", closeSecurityModal);
-    if (modalCancelBtn) modalCancelBtn.addEventListener("click", closeSecurityModal);
-    if (modalBackdrop2) {
-      modalBackdrop2.addEventListener("click", (e) => {
-        if (e.target === modalBackdrop2) closeSecurityModal();
-      });
-    }
-    if (saveBtn) {
-      saveBtn.addEventListener("click", async () => {
-        const currentInput = document.getElementById("currentPasscodeInput");
-        const newInput = document.getElementById("newPasscodeInput");
-        const confirmInput = document.getElementById("confirmPasscodeInput");
-        const errorEl = document.getElementById("securityModalError");
-        const showError = (msg) => {
-          if (errorEl) {
-            errorEl.textContent = msg;
-            errorEl.style.display = "block";
-          }
-        };
-        if (isPasscodeEnabled() && currentInput) {
-          const isValid = await verifyPasscode(currentInput.value);
-          if (!isValid) {
-            showError("Current passcode is incorrect.");
-            currentInput.focus();
-            return;
-          }
-        }
-        const newPass = newInput ? newInput.value : "";
-        const confirmPass = confirmInput ? confirmInput.value : "";
-        if (!newPass || newPass.length < 4) {
-          showError("Passcode must be at least 4 characters.");
-          if (newInput) newInput.focus();
-          return;
-        }
-        if (newPass !== confirmPass) {
-          showError("New passcodes do not match.");
-          if (confirmInput) confirmInput.focus();
-          return;
-        }
-        await setupPasscode(newPass, true);
-        closeSecurityModal();
-        showToast("Master Passcode successfully updated");
-      });
-    }
-    if (disableBtn) {
-      disableBtn.addEventListener("click", async () => {
-        const currentInput = document.getElementById("currentPasscodeInput");
-        const errorEl = document.getElementById("securityModalError");
-        if (currentInput) {
-          const isValid = await verifyPasscode(currentInput.value);
-          if (!isValid) {
-            if (errorEl) {
-              errorEl.textContent = "Enter your current passcode to remove protection.";
-              errorEl.style.display = "block";
-            }
-            currentInput.focus();
-            return;
-          }
-        }
-        if (confirm("Are you sure you want to disable passcode protection? Anyone with the link will be able to access the app.")) {
-          disablePasscode();
-          closeSecurityModal();
-          showToast("Passcode protection removed");
-        }
-      });
-    }
-    if (isPasscodeEnabled() && !isAppUnlocked()) {
-      showLockScreen();
-    } else {
-      hideLockScreen();
-    }
-  }
-
   // src/modules/sync/crypto.ts
   function bytesToBase64(bytes) {
     let binary = "";
@@ -9905,6 +9522,28 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
     const decoder = new TextDecoder();
     const jsonStr = decoder.decode(decryptedBuffer);
     return JSON.parse(jsonStr);
+  }
+  async function deriveVaultAuthToken(secretKeyBase64Url) {
+    const rawBytes = base64UrlToBytes(secretKeyBase64Url);
+    const enc = new TextEncoder();
+    const hkdfKey = await crypto.subtle.importKey(
+      "raw",
+      rawBytes,
+      { name: "HKDF" },
+      false,
+      ["deriveBits"]
+    );
+    const bits = await crypto.subtle.deriveBits(
+      {
+        name: "HKDF",
+        hash: "SHA-256",
+        salt: enc.encode("app-directory-sync-auth-salt-v1"),
+        info: enc.encode("app-directory-sync-auth-v1")
+      },
+      hkdfKey,
+      256
+    );
+    return bytesToBase64Url(new Uint8Array(bits));
   }
 
   // src/modules/sync/merger.ts
@@ -10002,12 +9641,53 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
   }
 
   // src/modules/sync/backend.ts
+  var VAULT_ID_REGEX = /^[A-Za-z0-9_-]{8,64}$/;
+  var SECRET_KEY_REGEX = /^[A-Za-z0-9_-]{16,128}$/;
+  function validateVaultId(rawVaultId) {
+    const clean = (rawVaultId || "").trim();
+    if (!VAULT_ID_REGEX.test(clean)) {
+      throw new Error("Invalid Vault ID format. Expected 8-64 alphanumeric, underscore, or hyphen characters.");
+    }
+    return clean;
+  }
+  function validateSecretKey(rawKey) {
+    const clean = (rawKey || "").trim();
+    if (!SECRET_KEY_REGEX.test(clean)) {
+      throw new Error("Invalid Secret Key format. Expected a valid Base64URL key.");
+    }
+    return clean;
+  }
+  function validateSyncEndpoint(rawEndpoint) {
+    const clean = (rawEndpoint || "").trim().replace(/\/+$/, "");
+    if (!clean) {
+      throw new Error("Sync server endpoint is required.");
+    }
+    let parsed;
+    try {
+      parsed = new URL(clean);
+    } catch {
+      throw new Error("Sync server endpoint must be a valid URL.");
+    }
+    if (parsed.username || parsed.password) {
+      throw new Error("Sync server endpoint must not include embedded credentials.");
+    }
+    const isLocalTarget = parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
+    const isLocalRuntime = typeof window === "undefined" || window.location.protocol === "file:" || window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
+    if (parsed.protocol === "https:") {
+    } else if (parsed.protocol === "http:" && isLocalTarget && isLocalRuntime) {
+    } else {
+      throw new Error("Sync server endpoint must use https:// (or http://localhost during local development).");
+    }
+    return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, "");
+  }
   var CustomWorkerLocker = class {
-    constructor(endpoint, authHeader) {
+    constructor(endpoint, authHeader, secretKey) {
       __publicField(this, "endpoint");
       __publicField(this, "authHeader");
+      __publicField(this, "secretKey");
       this.endpoint = (endpoint || "").trim().replace(/\/+$/, "");
       this.authHeader = authHeader;
+      this.secretKey = secretKey;
     }
     assertEndpoint() {
       if (!this.endpoint) {
@@ -10015,15 +9695,18 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
           "Sync server endpoint is not configured. Open Cloud Sync settings and enter your Cloudflare Worker URL."
         );
       }
-      return this.endpoint;
+      return validateSyncEndpoint(this.endpoint);
     }
-    getHeaders() {
+    async getHeaders() {
       const headers = {
         "Content-Type": "application/json",
         "X-App-Client": "AppDirectory-E2EE-v1"
       };
       if (this.authHeader) {
         headers["Authorization"] = this.authHeader.startsWith("Bearer ") ? this.authHeader : `Bearer ${this.authHeader}`;
+      } else if (this.secretKey) {
+        const derivedToken = await deriveVaultAuthToken(this.secretKey);
+        headers["Authorization"] = `Bearer ${derivedToken}`;
       }
       return headers;
     }
@@ -10033,9 +9716,10 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 1e4);
       try {
+        const headers = await this.getHeaders();
         const res = await fetch(url, {
           method: "GET",
-          headers: this.getHeaders(),
+          headers,
           signal: controller.signal
         });
         if (res.status === 404) {
@@ -10061,9 +9745,10 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 1e4);
       try {
+        const headers = await this.getHeaders();
         const res = await fetch(url, {
           method: "PUT",
-          headers: this.getHeaders(),
+          headers,
           body: JSON.stringify(envelope),
           signal: controller.signal
         });
@@ -10138,7 +9823,7 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
       return new SupabaseLocker(config.supabaseUrl, config.supabaseAnonKey);
     }
     const endpoint = (config.customEndpoint || DEFAULT_CLOUDFLARE_WORKER_URL || "").trim();
-    return new CustomWorkerLocker(endpoint, config.customAuthHeader);
+    return new CustomWorkerLocker(endpoint, config.customAuthHeader, config.secretKey);
   }
 
   // src/modules/sync/qr.ts
@@ -10514,6 +10199,7 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
       __publicField(this, "statusListeners", []);
       __publicField(this, "debounceTimer", null);
       __publicField(this, "isSyncing", false);
+      __publicField(this, "pendingPairing", null);
       this.loadConfig();
       this.setupLifecycleListeners();
     }
@@ -10638,7 +10324,7 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
       return (this.config?.customEndpoint || DEFAULT_CLOUDFLARE_WORKER_URL || "").trim().replace(/\/+$/, "");
     }
     updateEndpoint(endpoint) {
-      const clean = (endpoint || "").trim().replace(/\/+$/, "");
+      const clean = endpoint ? validateSyncEndpoint(endpoint) : "";
       if (this.config) {
         this.config.provider = "custom";
         this.config.customEndpoint = clean || void 0;
@@ -10647,10 +10333,11 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
     }
     // ── Vault Setup & Pairing ──────────────────────────────────
     async createNewVault(customEndpoint) {
-      const endpoint = (customEndpoint ?? DEFAULT_CLOUDFLARE_WORKER_URL).trim().replace(/\/+$/, "");
-      if (!endpoint) {
+      const rawEndpoint = (customEndpoint ?? DEFAULT_CLOUDFLARE_WORKER_URL).trim();
+      if (!rawEndpoint) {
         throw new Error("Please enter your Sync Server Worker URL before creating a vault.");
       }
+      const endpoint = validateSyncEndpoint(rawEndpoint);
       const secretKey = await generateSecretKey();
       const deviceId = this.getDeviceId();
       let vaultId = generateVaultId();
@@ -10687,26 +10374,37 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
       return newConfig;
     }
     joinVault(vaultId, secretKey, provider = "custom", customEndpoint = DEFAULT_CLOUDFLARE_WORKER_URL) {
-      const cleanVaultId = vaultId.trim();
-      const cleanSecretKey = secretKey.trim();
-      const cleanEndpoint = (customEndpoint || DEFAULT_CLOUDFLARE_WORKER_URL || "").trim().replace(/\/+$/, "");
-      if (!cleanVaultId || !cleanSecretKey) {
-        throw new Error("Vault ID and Secret Key are required to pair.");
-      }
-      if (provider === "custom" && !cleanEndpoint) {
+      const cleanVaultId = validateVaultId(vaultId);
+      const cleanSecretKey = validateSecretKey(secretKey);
+      const rawEndpoint = (customEndpoint || DEFAULT_CLOUDFLARE_WORKER_URL || "").trim();
+      if (provider === "custom" && !rawEndpoint) {
         throw new Error("Sync server endpoint is required. Paste a full pairing link or enter your Worker URL.");
       }
+      const cleanEndpoint = provider === "custom" ? validateSyncEndpoint(rawEndpoint) : void 0;
       const newConfig = {
         enabled: true,
         vaultId: cleanVaultId,
         secretKey: cleanSecretKey,
         provider,
-        customEndpoint: provider === "custom" ? cleanEndpoint : void 0,
+        customEndpoint: cleanEndpoint,
         autoSync: true,
         deviceId: this.getDeviceId()
       };
       this.saveConfig(newConfig);
       return newConfig;
+    }
+    getPendingPairing() {
+      return this.pendingPairing ? { ...this.pendingPairing } : null;
+    }
+    clearPendingPairing() {
+      this.pendingPairing = null;
+    }
+    async confirmPendingPairing() {
+      const pending = this.pendingPairing;
+      if (!pending) return;
+      this.pendingPairing = null;
+      this.joinVault(pending.vaultId, pending.secretKey, pending.provider, pending.customEndpoint);
+      await this.syncNow();
     }
     disconnectVault() {
       this.saveConfig(null);
@@ -10724,31 +10422,39 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
     }
     /**
      * Checks if current page was opened with pairing hash `#sync=v1:vaultId:secretKey:...`
-     * Cleans URL hash immediately for privacy.
+     * Cleans URL hash immediately and holds the validated request in memory until
+     * the user explicitly confirms pairing in the Sync modal.
      */
     checkUrlHashForPairing() {
       try {
         const hash = window.location.hash;
         if (!hash || !hash.includes("sync=v1:")) return false;
         const match = hash.match(/sync=v1:([^:]+):([^:]+)(?::([^:]+))?(?::(.+))?/);
-        if (match) {
-          const vaultId = match[1];
-          const secretKey = match[2];
-          const provider = match[3] || "custom";
-          const customEndpoint = match[4] ? decodeURIComponent(match[4]) : DEFAULT_CLOUDFLARE_WORKER_URL;
-          history.replaceState(null, "", window.location.pathname + window.location.search);
-          this.joinVault(vaultId, secretKey, provider, customEndpoint);
-          showToast("Paired with Cloudflare Sync Vault! Synchronizing\u2026");
-          this.syncNow().then(() => {
-            showToast("Bookmarks successfully synchronized!");
-          }).catch((err) => {
-            showToast(`Initial sync error: ${err.message}`, 4e3);
-          });
-          return true;
+        history.replaceState(null, "", window.location.pathname + window.location.search);
+        if (!match) {
+          showToast("Invalid sync pairing link format.", 4e3);
+          return false;
         }
-      } catch (_) {
+        const rawVaultId = match[1];
+        const rawSecretKey = match[2];
+        const provider = match[3] || "custom";
+        const rawEndpoint = match[4] ? decodeURIComponent(match[4]) : DEFAULT_CLOUDFLARE_WORKER_URL;
+        const vaultId = validateVaultId(rawVaultId);
+        const secretKey = validateSecretKey(rawSecretKey);
+        const customEndpoint = provider === "custom" ? validateSyncEndpoint(rawEndpoint) : void 0;
+        const endpointOrigin = customEndpoint ? new URL(customEndpoint).origin : "Configured provider";
+        this.pendingPairing = {
+          vaultId,
+          secretKey,
+          provider,
+          customEndpoint,
+          endpointOrigin
+        };
+        return true;
+      } catch (err) {
+        showToast(`Invalid pairing link: ${err?.message || "Verification failed"}`, 4e3);
+        return false;
       }
-      return false;
     }
     // ── Sync Engine (Bi-Directional E2EE) ───────────────────────
     async syncNow() {
@@ -10764,6 +10470,7 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
         const adapter = createLockerAdapter(this.config);
         const remoteEnvelope = await adapter.get(this.config.vaultId);
         let remotePayload = null;
+        const remoteRevision = remoteEnvelope && typeof remoteEnvelope.revision === "number" && Number.isInteger(remoteEnvelope.revision) ? remoteEnvelope.revision : void 0;
         if (remoteEnvelope) {
           try {
             remotePayload = await decryptPayload(remoteEnvelope, this.config.secretKey);
@@ -10809,6 +10516,9 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
           this.config.secretKey,
           this.config.deviceId
         );
+        if (remoteRevision !== void 0) {
+          encryptedEnvelope.expectedRevision = remoteRevision;
+        }
         await adapter.put(this.config.vaultId, encryptedEnvelope);
         const now = /* @__PURE__ */ new Date();
         this.config.lastSyncedAt = now.toISOString();
@@ -10896,8 +10606,34 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
     const isConfigured = syncManager.isConfigured();
     const config = syncManager.getConfig();
     const status = syncManager.getStatus();
+    const pendingPairing = syncManager.getPendingPairing();
     let bodyHtml = "";
-    if (!isConfigured) {
+    if (pendingPairing) {
+      const replacingWarning = isConfigured && config ? `<div style="margin: 12px 0; padding: 10px 12px; border-radius: 8px; background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.35); color: #fca5a5; font-size: 12px;">
+          <strong>Warning:</strong> Confirming will replace your currently paired vault (<code>${escapeHtml(config.vaultId)}</code>) and upload your local bookmarks to the server below.
+        </div>` : "";
+      bodyHtml = `
+      <div class="sync-intro-banner">
+        <div class="sync-intro-text">
+          <h3>Confirm Cloud Sync Pairing</h3>
+          <p>This link requested to pair your App Directory with an external sync vault. Verify the details below before continuing.</p>
+        </div>
+      </div>
+      ${replacingWarning}
+      <div class="sync-form-group" style="margin-top: 12px;">
+        <label class="sync-label">Target Vault ID</label>
+        <input type="text" class="sync-input" value="${escapeHtml(pendingPairing.vaultId)}" readonly style="font-family: monospace; font-size: 12px;" />
+      </div>
+      <div class="sync-form-group" style="margin-top: 10px;">
+        <label class="sync-label">Sync Server Origin</label>
+        <input type="text" class="sync-input" value="${escapeHtml(pendingPairing.customEndpoint || pendingPairing.endpointOrigin)}" readonly style="font-family: monospace; font-size: 12px;" />
+      </div>
+      <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 20px;">
+        <button type="button" class="btn btn-ghost" id="btnCancelPendingPairing">Cancel</button>
+        <button type="button" class="btn btn-primary" id="btnConfirmPendingPairing">Confirm &amp; Pair</button>
+      </div>
+    `;
+    } else if (!isConfigured) {
       bodyHtml = `
       <div class="sync-intro-banner">
         <div class="sync-intro-icon">
@@ -10987,7 +10723,7 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
       } else if (status.state === "offline") {
         statusPill = `<span class="sync-badge sync-badge-offline">\u25CB Offline</span>`;
       } else if (status.state === "error") {
-        statusPill = `<span class="sync-badge sync-badge-error" title="${status.errorMessage || ""}">\u26A0 Error</span>`;
+        statusPill = `<span class="sync-badge sync-badge-error" title="${escapeHtml(status.errorMessage || "")}">\u26A0 Error</span>`;
       }
       bodyHtml = `
       <div class="sync-status-card">
@@ -11020,14 +10756,14 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
         <div class="sync-form-group" style="margin-top: 14px;">
           <label class="sync-label">Pairing URL (Fragment contains secret key):</label>
           <div style="display: flex; gap: 6px;">
-            <input type="text" class="sync-input" id="syncPairingUrlInput" value="${pairingUrl}" readonly />
+            <input type="text" class="sync-input" id="syncPairingUrlInput" value="${escapeHtml(pairingUrl)}" readonly />
             <button type="button" class="btn btn-secondary btn-sm" id="btnCopyPairingUrl" title="Copy pairing URL">Copy</button>
           </div>
         </div>
 
         <div class="sync-form-group" style="margin-top: 10px;">
           <label class="sync-label">Vault ID:</label>
-          <input type="text" class="sync-input" value="${config?.vaultId || ""}" readonly style="font-family: monospace; font-size: 11px;" />
+          <input type="text" class="sync-input" value="${escapeHtml(config?.vaultId || "")}" readonly style="font-family: monospace; font-size: 11px;" />
         </div>
 
         <div class="sync-form-group" style="margin-top: 10px;">
@@ -11067,13 +10803,38 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
     backdrop.onclick = (e) => {
       if (e.target === backdrop) closeSyncModal();
     };
+    const btnCancelPending = backdrop.querySelector("#btnCancelPendingPairing");
+    if (btnCancelPending) {
+      btnCancelPending.addEventListener("click", () => {
+        syncManager.clearPendingPairing();
+        showToast("Sync pairing cancelled.");
+        closeSyncModal();
+      });
+    }
+    const btnConfirmPending = backdrop.querySelector("#btnConfirmPendingPairing");
+    if (btnConfirmPending) {
+      btnConfirmPending.addEventListener("click", async () => {
+        btnConfirmPending.disabled = true;
+        try {
+          await syncManager.confirmPendingPairing();
+          showToast("Paired with Cloudflare Sync Vault and synchronized!");
+          renderSyncModalContent();
+        } catch (err) {
+          btnConfirmPending.disabled = false;
+          showToast(`Failed to pair: ${err.message}`, 4e3);
+          renderSyncModalContent();
+        }
+      });
+    }
     const setupEndpointInput = backdrop.querySelector("#syncSetupEndpointInput");
     const btnCreate = backdrop.querySelector("#btnCreateNewVault");
     if (btnCreate) {
       btnCreate.addEventListener("click", async () => {
         const endpoint = (setupEndpointInput?.value || DEFAULT_CLOUDFLARE_WORKER_URL).trim();
-        if (!endpoint || !/^https?:\/\//i.test(endpoint)) {
-          showToast("Please enter a valid Sync Server URL (https://...)");
+        try {
+          validateSyncEndpoint(endpoint);
+        } catch (err) {
+          showToast(err?.message || "Please enter a valid HTTPS Sync Server URL.");
           setupEndpointInput?.focus();
           return;
         }
@@ -11167,10 +10928,14 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
           showToast("Invalid pairing format. Expected link or vaultId:secretKey.");
           return;
         }
-        if (provider === "custom" && (!customEndpoint || !/^https?:\/\//i.test(customEndpoint))) {
-          showToast("Please enter a valid Sync Server URL (https://...) above or use a full pairing link.");
-          setupEndpointInput?.focus();
-          return;
+        if (provider === "custom") {
+          try {
+            customEndpoint = validateSyncEndpoint(customEndpoint || "");
+          } catch (err) {
+            showToast(err?.message || "Please enter a valid HTTPS Sync Server URL.");
+            setupEndpointInput?.focus();
+            return;
+          }
         }
         try {
           syncManager.joinVault(vaultId, secretKey, provider, customEndpoint);
@@ -11209,14 +10974,14 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
     if (btnSaveSyncEndpoint && activeEndpointInput) {
       btnSaveSyncEndpoint.addEventListener("click", () => {
         const val = activeEndpointInput.value.trim();
-        if (!val || !/^https?:\/\//i.test(val)) {
-          showToast("Please enter a valid Sync Server URL (https://...)");
+        try {
+          syncManager.updateEndpoint(val);
+          showToast("Sync server endpoint updated!");
+          renderSyncModalContent();
+        } catch (err) {
+          showToast(err?.message || "Please enter a valid HTTPS Sync Server URL.");
           activeEndpointInput.focus();
-          return;
         }
-        syncManager.updateEndpoint(val);
-        showToast("Sync server endpoint updated!");
-        renderSyncModalContent();
       });
     }
     const btnDisconnect = backdrop.querySelector("#btnDisconnectVault");
@@ -11365,17 +11130,6 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
     setActiveFolder: (folderId) => setActiveFolder(folderId, render),
     visitEntry: (id) => visitEntry(id, render),
     updateCardsOnly: () => renderCardsOnly(),
-    lockApp: () => {
-      if (isPasscodeEnabled()) {
-        lockApp();
-        showLockScreen();
-        showToast("App Directory locked");
-      } else {
-        openSecurityModal();
-        showToast("Set a master passcode first to lock");
-      }
-    },
-    openSecurityModal: () => openSecurityModal(),
     openSyncModal: () => openSyncModal(),
     openSettingsModal: (tab) => openSettingsModal(tab)
   };
@@ -12450,25 +12204,16 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
     initCommandPalette(paletteCallbacks);
     initSettingsModal();
     registerServiceWorker();
-    let hasBootstrappedUnlockedState = false;
-    const bootstrapUnlockedApp = () => {
-      if (hasBootstrappedUnlockedState) return;
-      hasBootstrappedUnlockedState = true;
-      render();
-      cacheExistingIconsOffline(render);
-      initExtensionSync(render);
-      handleIncomingWebShare();
-    };
-    await initPasscodeProtection({
-      onUnlocked: () => {
-        bootstrapUnlockedApp();
-      },
-      onLocked: () => {
-      }
-    });
-    if (isAppUnlocked()) {
-      bootstrapUnlockedApp();
+    try {
+      localStorage.removeItem("appDirectory_security");
+      localStorage.removeItem("appDirectory_remember_token");
+      sessionStorage.removeItem("appDirectory_session_unlocked");
+    } catch (_) {
     }
+    render();
+    cacheExistingIconsOffline(render);
+    initExtensionSync(render);
+    handleIncomingWebShare();
     let isSyncingTheme = false;
     const syncThemeFromExternal = () => {
       if (isSyncingTheme) return;
@@ -12515,8 +12260,10 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
         syncDotIndicator.className = `sync-dot-indicator ${status.state}`;
       }
     });
-    syncManager.checkUrlHashForPairing();
-    if (syncManager.isConfigured()) {
+    const hasPendingPairing = syncManager.checkUrlHashForPairing();
+    if (hasPendingPairing) {
+      openSyncModal();
+    } else if (syncManager.isConfigured()) {
       syncManager.syncNow().catch((err) => {
         console.warn("[Sync] Launch sync failed:", err);
       });

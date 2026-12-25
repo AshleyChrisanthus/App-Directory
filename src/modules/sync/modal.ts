@@ -1,5 +1,5 @@
 import { syncManager } from './sync-manager';
-import { DEFAULT_CLOUDFLARE_WORKER_URL } from './backend';
+import { DEFAULT_CLOUDFLARE_WORKER_URL, validateSyncEndpoint } from './backend';
 import { generateQrSvg } from './qr';
 import { QrCameraScanner } from './scanner';
 import { escapeHtml, showToast } from '../../utils/dom';
@@ -51,10 +51,40 @@ function renderSyncModalContent(): void {
   const isConfigured = syncManager.isConfigured();
   const config = syncManager.getConfig();
   const status = syncManager.getStatus();
+  const pendingPairing = syncManager.getPendingPairing();
 
   let bodyHtml = '';
 
-  if (!isConfigured) {
+  if (pendingPairing) {
+    // ── Explicit Pairing Confirmation View ───────────────────
+    const replacingWarning = isConfigured && config
+      ? `<div style="margin: 12px 0; padding: 10px 12px; border-radius: 8px; background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.35); color: #fca5a5; font-size: 12px;">
+          <strong>Warning:</strong> Confirming will replace your currently paired vault (<code>${escapeHtml(config.vaultId)}</code>) and upload your local bookmarks to the server below.
+        </div>`
+      : '';
+
+    bodyHtml = `
+      <div class="sync-intro-banner">
+        <div class="sync-intro-text">
+          <h3>Confirm Cloud Sync Pairing</h3>
+          <p>This link requested to pair your App Directory with an external sync vault. Verify the details below before continuing.</p>
+        </div>
+      </div>
+      ${replacingWarning}
+      <div class="sync-form-group" style="margin-top: 12px;">
+        <label class="sync-label">Target Vault ID</label>
+        <input type="text" class="sync-input" value="${escapeHtml(pendingPairing.vaultId)}" readonly style="font-family: monospace; font-size: 12px;" />
+      </div>
+      <div class="sync-form-group" style="margin-top: 10px;">
+        <label class="sync-label">Sync Server Origin</label>
+        <input type="text" class="sync-input" value="${escapeHtml(pendingPairing.customEndpoint || pendingPairing.endpointOrigin)}" readonly style="font-family: monospace; font-size: 12px;" />
+      </div>
+      <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 20px;">
+        <button type="button" class="btn btn-ghost" id="btnCancelPendingPairing">Cancel</button>
+        <button type="button" class="btn btn-primary" id="btnConfirmPendingPairing">Confirm &amp; Pair</button>
+      </div>
+    `;
+  } else if (!isConfigured) {
     // ── Setup View (Create or Join) ──────────────────────────
     bodyHtml = `
       <div class="sync-intro-banner">
@@ -150,7 +180,7 @@ function renderSyncModalContent(): void {
     } else if (status.state === 'offline') {
       statusPill = `<span class="sync-badge sync-badge-offline">○ Offline</span>`;
     } else if (status.state === 'error') {
-      statusPill = `<span class="sync-badge sync-badge-error" title="${status.errorMessage || ''}">⚠ Error</span>`;
+      statusPill = `<span class="sync-badge sync-badge-error" title="${escapeHtml(status.errorMessage || '')}">⚠ Error</span>`;
     }
 
     bodyHtml = `
@@ -184,14 +214,14 @@ function renderSyncModalContent(): void {
         <div class="sync-form-group" style="margin-top: 14px;">
           <label class="sync-label">Pairing URL (Fragment contains secret key):</label>
           <div style="display: flex; gap: 6px;">
-            <input type="text" class="sync-input" id="syncPairingUrlInput" value="${pairingUrl}" readonly />
+            <input type="text" class="sync-input" id="syncPairingUrlInput" value="${escapeHtml(pairingUrl)}" readonly />
             <button type="button" class="btn btn-secondary btn-sm" id="btnCopyPairingUrl" title="Copy pairing URL">Copy</button>
           </div>
         </div>
 
         <div class="sync-form-group" style="margin-top: 10px;">
           <label class="sync-label">Vault ID:</label>
-          <input type="text" class="sync-input" value="${config?.vaultId || ''}" readonly style="font-family: monospace; font-size: 11px;" />
+          <input type="text" class="sync-input" value="${escapeHtml(config?.vaultId || '')}" readonly style="font-family: monospace; font-size: 11px;" />
         </div>
 
         <div class="sync-form-group" style="margin-top: 10px;">
@@ -236,14 +266,42 @@ function attachSyncModalEvents(): void {
     if (e.target === backdrop) closeSyncModal();
   };
 
+  // Pending pairing confirmation events
+  const btnCancelPending = backdrop.querySelector('#btnCancelPendingPairing');
+  if (btnCancelPending) {
+    btnCancelPending.addEventListener('click', () => {
+      syncManager.clearPendingPairing();
+      showToast('Sync pairing cancelled.');
+      closeSyncModal();
+    });
+  }
+
+  const btnConfirmPending = backdrop.querySelector('#btnConfirmPendingPairing') as HTMLButtonElement | null;
+  if (btnConfirmPending) {
+    btnConfirmPending.addEventListener('click', async () => {
+      btnConfirmPending.disabled = true;
+      try {
+        await syncManager.confirmPendingPairing();
+        showToast('Paired with Cloudflare Sync Vault and synchronized!');
+        renderSyncModalContent();
+      } catch (err: any) {
+        btnConfirmPending.disabled = false;
+        showToast(`Failed to pair: ${err.message}`, 4000);
+        renderSyncModalContent();
+      }
+    });
+  }
+
   // Setup view events
   const setupEndpointInput = backdrop.querySelector('#syncSetupEndpointInput') as HTMLInputElement | null;
   const btnCreate = backdrop.querySelector('#btnCreateNewVault');
   if (btnCreate) {
     btnCreate.addEventListener('click', async () => {
       const endpoint = (setupEndpointInput?.value || DEFAULT_CLOUDFLARE_WORKER_URL).trim();
-      if (!endpoint || !/^https?:\/\//i.test(endpoint)) {
-        showToast('Please enter a valid Sync Server URL (https://...)');
+      try {
+        validateSyncEndpoint(endpoint);
+      } catch (err: any) {
+        showToast(err?.message || 'Please enter a valid HTTPS Sync Server URL.');
         setupEndpointInput?.focus();
         return;
       }
@@ -350,10 +408,14 @@ function attachSyncModalEvents(): void {
         return;
       }
 
-      if (provider === 'custom' && (!customEndpoint || !/^https?:\/\//i.test(customEndpoint))) {
-        showToast('Please enter a valid Sync Server URL (https://...) above or use a full pairing link.');
-        setupEndpointInput?.focus();
-        return;
+      if (provider === 'custom') {
+        try {
+          customEndpoint = validateSyncEndpoint(customEndpoint || '');
+        } catch (err: any) {
+          showToast(err?.message || 'Please enter a valid HTTPS Sync Server URL.');
+          setupEndpointInput?.focus();
+          return;
+        }
       }
 
       try {
@@ -398,14 +460,14 @@ function attachSyncModalEvents(): void {
   if (btnSaveSyncEndpoint && activeEndpointInput) {
     btnSaveSyncEndpoint.addEventListener('click', () => {
       const val = activeEndpointInput.value.trim();
-      if (!val || !/^https?:\/\//i.test(val)) {
-        showToast('Please enter a valid Sync Server URL (https://...)');
+      try {
+        syncManager.updateEndpoint(val);
+        showToast('Sync server endpoint updated!');
+        renderSyncModalContent();
+      } catch (err: any) {
+        showToast(err?.message || 'Please enter a valid HTTPS Sync Server URL.');
         activeEndpointInput.focus();
-        return;
       }
-      syncManager.updateEndpoint(val);
-      showToast('Sync server endpoint updated!');
-      renderSyncModalContent();
     });
   }
 

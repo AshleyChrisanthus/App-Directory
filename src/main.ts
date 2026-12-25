@@ -133,18 +133,6 @@ import {
 import { initExtensionSync } from './modules/extension/sync';
 import { importData } from './modules/io/import';
 
-// Security & Master Passcode
-import {
-  initPasscodeProtection,
-  isPasscodeEnabled,
-  isAppUnlocked,
-  showLockScreen,
-  hideLockScreen,
-  openSecurityModal,
-  closeSecurityModal,
-  lockApp
-} from './modules/security/passcode';
-
 // Cloud Sync (E2EE)
 import { syncManager, openSyncModal } from './modules/sync';
 
@@ -307,17 +295,6 @@ const paletteCallbacks: CommandPaletteCallbacks = {
   setActiveFolder: (folderId: string) => setActiveFolder(folderId as any, render),
   visitEntry: (id: string) => visitEntry(id, render),
   updateCardsOnly: () => renderCardsOnly(),
-  lockApp: () => {
-    if (isPasscodeEnabled()) {
-      lockApp();
-      showLockScreen();
-      showToast('App Directory locked');
-    } else {
-      openSecurityModal();
-      showToast('Set a master passcode first to lock');
-    }
-  },
-  openSecurityModal: () => openSecurityModal(),
   openSyncModal: () => openSyncModal(),
   openSettingsModal: (tab?: string) => openSettingsModal(tab)
 };
@@ -1591,28 +1568,17 @@ async function init(): Promise<void> {
 
   registerServiceWorker();
 
-  let hasBootstrappedUnlockedState = false;
-  const bootstrapUnlockedApp = () => {
-    if (hasBootstrappedUnlockedState) return;
-    hasBootstrappedUnlockedState = true;
-    render();
-    cacheExistingIconsOffline(render);
-    initExtensionSync(render);
-    handleIncomingWebShare();
-  };
+  // Clean up any legacy passcode lock keys left in browser storage
+  try {
+    localStorage.removeItem('appDirectory_security');
+    localStorage.removeItem('appDirectory_remember_token');
+    sessionStorage.removeItem('appDirectory_session_unlocked');
+  } catch (_) {}
 
-  await initPasscodeProtection({
-    onUnlocked: () => {
-      bootstrapUnlockedApp();
-    },
-    onLocked: () => {
-      // Handled by lock overlay
-    }
-  });
-
-  if (isAppUnlocked()) {
-    bootstrapUnlockedApp();
-  }
+  render();
+  cacheExistingIconsOffline(render);
+  initExtensionSync(render);
+  handleIncomingWebShare();
 
   let isSyncingTheme = false;
   const syncThemeFromExternal = () => {
@@ -1673,11 +1639,12 @@ async function init(): Promise<void> {
     }
   });
 
-  // Check URL hash for pairing link on launch
-  syncManager.checkUrlHashForPairing();
-
-  // If configured, trigger background sync
-  if (syncManager.isConfigured()) {
+  // Check URL hash for pairing link on launch (never auto-pairs without confirmation)
+  const hasPendingPairing = syncManager.checkUrlHashForPairing();
+  if (hasPendingPairing) {
+    openSyncModal();
+  } else if (syncManager.isConfigured()) {
+    // If configured, trigger background sync
     syncManager.syncNow().catch((err) => {
       console.warn('[Sync] Launch sync failed:', err);
     });

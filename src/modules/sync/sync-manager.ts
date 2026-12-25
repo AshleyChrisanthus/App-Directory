@@ -18,7 +18,21 @@ import {
   base64UrlToBytes
 } from './crypto';
 import { mergeSyncPayload, pruneTombstones } from './merger';
-import { createLockerAdapter, DEFAULT_CLOUDFLARE_WORKER_URL } from './backend';
+import {
+  createLockerAdapter,
+  DEFAULT_CLOUDFLARE_WORKER_URL,
+  validateSecretKey,
+  validateSyncEndpoint,
+  validateVaultId
+} from './backend';
+
+export interface PendingPairingRequest {
+  vaultId: string;
+  secretKey: string;
+  provider: 'relay' | 'custom' | 'supabase';
+  customEndpoint?: string;
+  endpointOrigin: string;
+}
 
 const CONFIG_STORAGE_KEY = 'appDirectory_sync_config_v1';
 
@@ -34,6 +48,7 @@ class SyncManager {
   private statusListeners: Array<(status: SyncStatus) => void> = [];
   private debounceTimer: any = null;
   private isSyncing = false;
+  private pendingPairing: PendingPairingRequest | null = null;
 
   constructor() {
     this.loadConfig();
@@ -173,7 +188,7 @@ class SyncManager {
   }
 
   updateEndpoint(endpoint: string): void {
-    const clean = (endpoint || '').trim().replace(/\/+$/, '');
+    const clean = endpoint ? validateSyncEndpoint(endpoint) : '';
     if (this.config) {
       this.config.provider = 'custom';
       this.config.customEndpoint = clean || undefined;
@@ -183,10 +198,11 @@ class SyncManager {
 
   // ── Vault Setup & Pairing ──────────────────────────────────
   async createNewVault(customEndpoint?: string): Promise<SyncConfig> {
-    const endpoint = (customEndpoint ?? DEFAULT_CLOUDFLARE_WORKER_URL).trim().replace(/\/+$/, '');
-    if (!endpoint) {
+    const rawEndpoint = (customEndpoint ?? DEFAULT_CLOUDFLARE_WORKER_URL).trim();
+    if (!rawEndpoint) {
       throw new Error('Please enter your Sync Server Worker URL before creating a vault.');
     }
+    const endpoint = validateSyncEndpoint(rawEndpoint);
 
     const secretKey = await generateSecretKey();
     const deviceId = this.getDeviceId();
@@ -239,30 +255,44 @@ class SyncManager {
     provider: 'relay' | 'custom' | 'supabase' = 'custom',
     customEndpoint: string = DEFAULT_CLOUDFLARE_WORKER_URL
   ): SyncConfig {
-    const cleanVaultId = vaultId.trim();
-    const cleanSecretKey = secretKey.trim();
-    const cleanEndpoint = (customEndpoint || DEFAULT_CLOUDFLARE_WORKER_URL || '').trim().replace(/\/+$/, '');
+    const cleanVaultId = validateVaultId(vaultId);
+    const cleanSecretKey = validateSecretKey(secretKey);
+    const rawEndpoint = (customEndpoint || DEFAULT_CLOUDFLARE_WORKER_URL || '').trim();
 
-    if (!cleanVaultId || !cleanSecretKey) {
-      throw new Error('Vault ID and Secret Key are required to pair.');
-    }
-
-    if (provider === 'custom' && !cleanEndpoint) {
+    if (provider === 'custom' && !rawEndpoint) {
       throw new Error('Sync server endpoint is required. Paste a full pairing link or enter your Worker URL.');
     }
+
+    const cleanEndpoint = provider === 'custom' ? validateSyncEndpoint(rawEndpoint) : undefined;
 
     const newConfig: SyncConfig = {
       enabled: true,
       vaultId: cleanVaultId,
       secretKey: cleanSecretKey,
       provider,
-      customEndpoint: provider === 'custom' ? cleanEndpoint : undefined,
+      customEndpoint: cleanEndpoint,
       autoSync: true,
       deviceId: this.getDeviceId()
     };
 
     this.saveConfig(newConfig);
     return newConfig;
+  }
+
+  getPendingPairing(): PendingPairingRequest | null {
+    return this.pendingPairing ? { ...this.pendingPairing } : null;
+  }
+
+  clearPendingPairing(): void {
+    this.pendingPairing = null;
+  }
+
+  async confirmPendingPairing(): Promise<void> {
+    const pending = this.pendingPairing;
+    if (!pending) return;
+    this.pendingPairing = null;
+    this.joinVault(pending.vaultId, pending.secretKey, pending.provider, pending.customEndpoint);
+    await this.syncNow();
   }
 
   disconnectVault(): void {
@@ -299,7 +329,8 @@ class SyncManager {
 
   /**
    * Checks if current page was opened with pairing hash `#sync=v1:vaultId:secretKey:...`
-   * Cleans URL hash immediately for privacy.
+   * Cleans URL hash immediately and holds the validated request in memory until
+   * the user explicitly confirms pairing in the Sync modal.
    */
   checkUrlHashForPairing(): boolean {
     try {
@@ -307,31 +338,37 @@ class SyncManager {
       if (!hash || !hash.includes('sync=v1:')) return false;
 
       const match = hash.match(/sync=v1:([^:]+):([^:]+)(?::([^:]+))?(?::(.+))?/);
-      if (match) {
-        const vaultId = match[1];
-        const secretKey = match[2];
-        const provider = (match[3] as any) || 'custom';
-        const customEndpoint = match[4] ? decodeURIComponent(match[4]) : DEFAULT_CLOUDFLARE_WORKER_URL;
 
-        // Scrub hash from URL address bar immediately
-        history.replaceState(null, '', window.location.pathname + window.location.search);
+      // Always scrub hash from URL address bar immediately for privacy
+      history.replaceState(null, '', window.location.pathname + window.location.search);
 
-        this.joinVault(vaultId, secretKey, provider, customEndpoint);
-        showToast('Paired with Cloudflare Sync Vault! Synchronizing…');
-
-        // Immediately trigger sync
-        this.syncNow()
-          .then(() => {
-            showToast('Bookmarks successfully synchronized!');
-          })
-          .catch((err) => {
-            showToast(`Initial sync error: ${err.message}`, 4000);
-          });
-
-        return true;
+      if (!match) {
+        showToast('Invalid sync pairing link format.', 4000);
+        return false;
       }
-    } catch (_) {}
-    return false;
+
+      const rawVaultId = match[1];
+      const rawSecretKey = match[2];
+      const provider = (match[3] as 'relay' | 'custom' | 'supabase') || 'custom';
+      const rawEndpoint = match[4] ? decodeURIComponent(match[4]) : DEFAULT_CLOUDFLARE_WORKER_URL;
+
+      const vaultId = validateVaultId(rawVaultId);
+      const secretKey = validateSecretKey(rawSecretKey);
+      const customEndpoint = provider === 'custom' ? validateSyncEndpoint(rawEndpoint) : undefined;
+      const endpointOrigin = customEndpoint ? new URL(customEndpoint).origin : 'Configured provider';
+
+      this.pendingPairing = {
+        vaultId,
+        secretKey,
+        provider,
+        customEndpoint,
+        endpointOrigin
+      };
+      return true;
+    } catch (err: any) {
+      showToast(`Invalid pairing link: ${err?.message || 'Verification failed'}`, 4000);
+      return false;
+    }
   }
 
   // ── Sync Engine (Bi-Directional E2EE) ───────────────────────
@@ -352,6 +389,10 @@ class SyncManager {
       const remoteEnvelope = await adapter.get(this.config.vaultId);
 
       let remotePayload: DecryptedSyncPayload | null = null;
+      const remoteRevision =
+        remoteEnvelope && typeof remoteEnvelope.revision === 'number' && Number.isInteger(remoteEnvelope.revision)
+          ? remoteEnvelope.revision
+          : undefined;
       if (remoteEnvelope) {
         try {
           remotePayload = await decryptPayload(remoteEnvelope, this.config.secretKey);
@@ -407,6 +448,9 @@ class SyncManager {
         this.config.secretKey,
         this.config.deviceId
       );
+      if (remoteRevision !== undefined) {
+        encryptedEnvelope.expectedRevision = remoteRevision;
+      }
 
       await adapter.put(this.config.vaultId, encryptedEnvelope);
 
