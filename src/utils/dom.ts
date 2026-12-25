@@ -94,13 +94,62 @@ export function timeAgo(iso?: string | null): string {
   return formatDate(iso);
 }
 
-export function ensureProtocol(url?: string | null): string {
-  if (!url) return '';
-  let clean = url.trim();
-  if (!/^https?:\/\//i.test(clean)) {
-    clean = 'https://' + clean;
+const CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/;
+const EXPLICIT_SCHEME_REGEX = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+
+export function sanitizeHexColor(value: unknown, fallback = '#0a84ff'): string {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) {
+    return trimmed.toLowerCase();
   }
-  return clean;
+  const shortMatch = trimmed.match(/^#([0-9a-fA-F])([0-9a-fA-F])([0-9a-fA-F])$/);
+  if (shortMatch) {
+    return `#${shortMatch[1]}${shortMatch[1]}${shortMatch[2]}${shortMatch[2]}${shortMatch[3]}${shortMatch[3]}`.toLowerCase();
+  }
+  return fallback;
+}
+
+export function isSafeHttpUrl(url: unknown): boolean {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed || CONTROL_CHAR_REGEX.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+export function sanitizeHttpUrl(url: unknown): string | null {
+  if (typeof url !== 'string') return null;
+  const trimmed = url.trim();
+  if (!trimmed || CONTROL_CHAR_REGEX.test(trimmed)) return null;
+  if (EXPLICIT_SCHEME_REGEX.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return parsed.href;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const parsed = new URL('https://' + trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.href;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function ensureProtocol(url?: string | null): string {
+  return sanitizeHttpUrl(url) ?? '';
 }
 
 export function getDomain(url?: string | null): string {

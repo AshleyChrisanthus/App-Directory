@@ -1,7 +1,7 @@
 import type { BookmarkEntry, Folder } from '../../types';
 import { state } from '../../core/state';
-import { getLatestStoredEntries, saveEntries, saveFolders } from '../../core/storage';
-import { generateId, ensureProtocol, getFaviconUrl, showToast } from '../../utils/dom';
+import { getLatestStoredEntries, saveEntries, saveFolders, normalizeVisitCount } from '../../core/storage';
+import { generateId, sanitizeHttpUrl, getFaviconUrl, showToast } from '../../utils/dom';
 import { getEntryFolderIds } from '../../utils/collections';
 import { parseNetscapeBookmarks, normalizeUrlForDuplicateCheck } from './browser-importer';
 
@@ -112,7 +112,9 @@ export function importData(file: File, onImportSuccess?: () => void): void {
       let imported = 0;
 
       valid.forEach(item => {
-        const norm = normalizeUrlForDuplicateCheck(item.url);
+        const safeUrl = sanitizeHttpUrl(item.url);
+        if (!safeUrl) return;
+        const norm = normalizeUrlForDuplicateCheck(safeUrl);
         if (!existingNormalizedUrls.has(norm)) {
           let cats = item.categories || [];
           if (!Array.isArray(cats) || cats.length === 0) {
@@ -123,13 +125,13 @@ export function importData(file: File, onImportSuccess?: () => void): void {
             }
           }
           // Use canonical iconUrl; avoid duplicating huge data URLs in both icon and iconUrl
-          const resolvedIcon = item.iconUrl || item.icon || getFaviconUrl(item.url);
+          const resolvedIcon = item.iconUrl || item.icon || getFaviconUrl(safeUrl);
           const folderIds = getEntryFolderIds(item);
           const hiddenFromMain = folderIds.length > 0 ? Boolean(item.hiddenFromMain) : false;
           diskList.push({
             id: item.id || generateId(),
             name: item.name,
-            url: ensureProtocol(item.url),
+            url: safeUrl,
             description: item.description || '',
             iconUrl: resolvedIcon,
             folderIds,
@@ -138,7 +140,7 @@ export function importData(file: File, onImportSuccess?: () => void): void {
             categories: cats,
             dateAdded: item.dateAdded || new Date().toISOString(),
             dateModified: item.dateModified || item.dateAdded || new Date().toISOString(),
-            visitCount: item.visitCount || 0,
+            visitCount: normalizeVisitCount(item.visitCount),
             lastVisited: item.lastVisited || null,
             isFavorite: item.isFavorite || false,
             health: item.health

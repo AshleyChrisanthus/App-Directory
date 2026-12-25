@@ -1,6 +1,8 @@
 import type { BookmarkEntry, Folder } from '../../types';
 import type { DecryptedSyncPayload, SyncTombstone } from './types';
 import { getEntryFolderIds, syncLegacyFolderFields, SPECIAL_FOLDER_IDS } from '../../utils/collections';
+import { sanitizeHttpUrl } from '../../utils/dom';
+import { normalizeVisitCount } from '../../core/storage';
 
 const TOMBSTONE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
@@ -51,9 +53,11 @@ export function mergeSyncPayload(
 
   const processEntry = (entry: BookmarkEntry) => {
     if (!entry || !entry.id) return;
+    const safeUrl = sanitizeHttpUrl(entry.url);
+    if (!safeUrl) return;
 
     const normalized = syncLegacyFolderFields(
-      { ...entry },
+      { ...entry, url: safeUrl, visitCount: normalizeVisitCount(entry.visitCount) },
       getEntryFolderIds(entry),
       Boolean(entry.hiddenFromMain)
     );

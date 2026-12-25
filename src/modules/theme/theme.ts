@@ -7,7 +7,7 @@ import {
 } from '../../core/constants';
 import { state } from '../../core/state';
 import { notifyOtherTabs } from '../../core/storage';
-import { escapeHtml, showToast } from '../../utils/dom';
+import { escapeHtml, sanitizeHexColor, showToast } from '../../utils/dom';
 import { THEME_PRESETS } from './presets';
 import {
   calculateSolarTimeOfDay,
@@ -51,10 +51,12 @@ export function hslToHex(h: number, s: number, l: number): string {
 
 export function getCategoryTagStyle(categoryName?: string | null): string {
   if (!categoryName) return '';
-  const color = state.categoryColors[categoryName.toLowerCase()];
+  const rawColor = state.categoryColors[categoryName.toLowerCase()];
+  if (!rawColor) return '';
+  const color = sanitizeHexColor(rawColor, '');
   if (!color) return '';
   const rgb = hexToRgb(color);
-  if (!rgb) return `style="color: ${color};"`;
+  if (!rgb) return '';
   const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
   const bgAlpha = isDark ? 0.2 : 0.12;
   const borderAlpha = isDark ? 0.4 : 0.25;
@@ -348,8 +350,8 @@ export function renderCategoryColorsList(onUpdate?: () => void): void {
 
   sorted.forEach(cat => {
     const key = cat.toLowerCase();
-    const currentColor = state.categoryColors[key] || '#0a84ff';
-    const hasCustom = !!state.categoryColors[key];
+    const currentColor = sanitizeHexColor(state.categoryColors[key], '#0a84ff');
+    const hasCustom = !!sanitizeHexColor(state.categoryColors[key], '');
 
     const row = document.createElement('div');
     row.className = 'cat-color-row';
@@ -479,7 +481,14 @@ export function importThemeJson(onThemeChanged?: () => void): void {
       localStorage.setItem(CUSTOM_THEME_KEY, JSON.stringify(state.customThemeColors));
     }
     if (config.categoryColors && typeof config.categoryColors === 'object') {
-      state.categoryColors = config.categoryColors;
+      const sanitized: Record<string, string> = {};
+      for (const [k, v] of Object.entries(config.categoryColors)) {
+        const cleanHex = sanitizeHexColor(v, '');
+        if (cleanHex) {
+          sanitized[k.toLowerCase()] = cleanHex;
+        }
+      }
+      state.categoryColors = sanitized;
       localStorage.setItem(CAT_COLORS_KEY, JSON.stringify(state.categoryColors));
     }
     const nextMode = getStoredThemeMode();

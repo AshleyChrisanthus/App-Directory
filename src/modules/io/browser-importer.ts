@@ -1,5 +1,5 @@
 import type { BookmarkEntry, Folder } from '../../types';
-import { generateId, ensureProtocol, getFaviconUrl } from '../../utils/dom';
+import { generateId, sanitizeHttpUrl, ensureProtocol, getFaviconUrl } from '../../utils/dom';
 
 export function decodeHtmlEntities(str?: string | null): string {
   if (!str || typeof str !== 'string') return '';
@@ -149,11 +149,13 @@ export function parseNetscapeBookmarks(htmlContent: string, existingFolders: Fol
       }
 
       const folderIds = matchedFolderId ? [matchedFolderId] : [];
-      const resolvedIcon = iconUrl || getFaviconUrl(rawUrl);
+      const safeUrl = sanitizeHttpUrl(rawUrl);
+      if (!safeUrl) continue;
+      const resolvedIcon = iconUrl || getFaviconUrl(safeUrl);
       const entry: BookmarkEntry = {
         id: generateId(),
         name: title,
-        url: ensureProtocol(rawUrl),
+        url: safeUrl,
         description: '',
         icon: resolvedIcon,
         iconUrl: resolvedIcon,

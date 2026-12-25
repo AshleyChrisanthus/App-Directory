@@ -39,8 +39,29 @@ export function onBroadcastMessage(
   }
 }
 
+export function normalizeVisitCount(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
+}
+
 export function migrateEntry(entry: any): BookmarkEntry | null {
-  if (!entry) return null;
+  if (!entry || typeof entry !== 'object') return null;
+  const rawUrl = typeof entry.url === 'string' ? entry.url.trim() : '';
+  if (rawUrl && !/^https?:\/\//i.test(rawUrl) && /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(rawUrl)) {
+    return null;
+  }
+  if (rawUrl) {
+    try {
+      const candidate = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+      const parsed = new URL(candidate);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return null;
+      }
+      entry.url = parsed.href;
+    } catch {
+      return null;
+    }
+  }
+  entry.visitCount = normalizeVisitCount(entry.visitCount);
   if (!entry.id) {
     entry.id = 'entry_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 9);
   }

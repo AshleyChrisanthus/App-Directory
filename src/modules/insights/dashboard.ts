@@ -1,6 +1,7 @@
 import { INSIGHTS_STATE_KEY } from '../../core/constants';
 import { state } from '../../core/state';
 import { escapeHtml, timeAgo, getDomain, showToast } from '../../utils/dom';
+import { normalizeVisitCount } from '../../core/storage';
 import { getAllCategories, updateCatFilterLabel } from '../categories/manager';
 
 let savedOnVisit: ((id: string) => void) | null = null;
@@ -68,7 +69,7 @@ export function renderInsightsDashboard(
   const totalSites = visibleEntries.length;
   let totalLaunches = 0;
   visibleEntries.forEach(e => {
-    totalLaunches += e.visitCount || 0;
+    totalLaunches += normalizeVisitCount(e.visitCount);
   });
 
   const allCats = getAllCategories();
@@ -78,19 +79,19 @@ export function renderInsightsDashboard(
     insightsHeaderStats.innerHTML = `
       <div class="insights-stat-pill" title="Total visible bookmarks">
         <span>Sites:</span>
-        <span class="insights-stat-num">${totalSites}</span>
+        <span class="insights-stat-num">${escapeHtml(String(totalSites))}</span>
       </div>
       <div class="insights-stat-pill" title="Total launches / clicks">
         <span>Launches:</span>
-        <span class="insights-stat-num">${totalLaunches}</span>
+        <span class="insights-stat-num">${escapeHtml(String(totalLaunches))}</span>
       </div>
       <div class="insights-stat-pill" title="Unique categories">
         <span>Categories:</span>
-        <span class="insights-stat-num">${allCats.length}</span>
+        <span class="insights-stat-num">${escapeHtml(String(allCats.length))}</span>
       </div>
       <div class="insights-stat-pill" title="Collections created">
         <span>Collections:</span>
-        <span class="insights-stat-num">${totalFolders}</span>
+        <span class="insights-stat-num">${escapeHtml(String(totalFolders))}</span>
       </div>
     `;
   }
@@ -98,8 +99,8 @@ export function renderInsightsDashboard(
   if (!insightsBody) return;
 
   const visitedSites = [...visibleEntries]
-    .filter(e => (e.visitCount || 0) > 0)
-    .sort((a, b) => (b.visitCount || 0) - (a.visitCount || 0))
+    .filter(e => normalizeVisitCount(e.visitCount) > 0)
+    .sort((a, b) => normalizeVisitCount(b.visitCount) - normalizeVisitCount(a.visitCount))
     .slice(0, 6);
 
   const recentlyAdded = [...visibleEntries]
@@ -155,10 +156,11 @@ export function renderInsightsDashboard(
   } else {
     visitedSites.forEach(site => {
       const siteIcon = site.iconUrl || site.icon;
+      const safeVisits = normalizeVisitCount(site.visitCount);
       html += `
         <div class="speed-dial-card" data-id="${escapeHtml(site.id)}" title="Launch ${escapeHtml(
         site.name
-      )} (${site.visitCount} visits)">
+      )} (${escapeHtml(String(safeVisits))} visits)">
           <div class="speed-dial-icon">
             ${
               siteIcon
@@ -168,7 +170,7 @@ export function renderInsightsDashboard(
           </div>
           <div class="speed-dial-info">
             <span class="speed-dial-name">${escapeHtml(site.name)}</span>
-            <span class="speed-dial-visits">🚀 ${site.visitCount} visit${site.visitCount !== 1 ? 's' : ''}</span>
+            <span class="speed-dial-visits">🚀 ${escapeHtml(String(safeVisits))} visit${safeVisits !== 1 ? 's' : ''}</span>
           </div>
         </div>
       `;

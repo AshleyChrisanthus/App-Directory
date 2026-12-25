@@ -225,7 +225,7 @@ export function renderAddBookmarksList(): void {
       <div class="add-bm-item-left">
         <input type="checkbox" class="add-bm-checkbox" ${isSelected ? 'checked' : ''}>
         <div class="add-bm-item-icon">
-          <img src="${escapeHtml(iconUrl)}" alt="" onerror="this.src='https://t1.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=${encodeURIComponent(entry.url)}&size=64'">
+          <img src="${escapeHtml(iconUrl)}" alt="">
         </div>
         <div class="add-bm-item-info">
           <div class="add-bm-item-name">${escapeHtml(entry.name)}</div>
@@ -237,6 +237,22 @@ export function renderAddBookmarksList(): void {
         ${folderBadgesHtml}
       </div>
     `;
+
+    const iconImg = item.querySelector('.add-bm-item-icon img') as HTMLImageElement | null;
+    if (iconImg) {
+      const fallbackFavicon = getFaviconUrl(entry.url);
+      iconImg.addEventListener('error', () => {
+        if (fallbackFavicon && iconImg.src !== fallbackFavicon && !iconImg.dataset.fallbackTried) {
+          iconImg.dataset.fallbackTried = '1';
+          iconImg.addEventListener('error', () => {
+            if (iconImg.parentElement) iconImg.parentElement.textContent = '🌐';
+          }, { once: true });
+          iconImg.src = fallbackFavicon;
+        } else if (iconImg.parentElement) {
+          iconImg.parentElement.textContent = '🌐';
+        }
+      }, { once: true });
+    }
 
     item.addEventListener('click', e => {
       const cb = item.querySelector('.add-bm-checkbox') as HTMLInputElement | null;

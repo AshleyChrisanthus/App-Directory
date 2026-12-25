@@ -1,7 +1,8 @@
 import type { BookmarkEntry, Folder, ViewLayoutMode } from '../../types';
 import { state } from '../../core/state';
 import { VIEW_LAYOUT_KEY } from '../../core/constants';
-import { escapeHtml, timeAgo, formatDateFull, getDomain } from '../../utils/dom';
+import { escapeHtml, sanitizeHexColor, timeAgo, formatDateFull, getDomain } from '../../utils/dom';
+import { normalizeVisitCount } from '../../core/storage';
 import { getCategoryTagStyle } from '../theme/theme';
 import { renderFoldersSidebar, setActiveFolder } from '../folders/sidebar';
 import { populateCategories, getAllCategories } from '../categories/manager';
@@ -156,9 +157,9 @@ export function renderCard(entry: BookmarkEntry, folderMap?: Map<string, Folder>
       <div class="card-footer-row">
         <div class="card-footer-left">
           <span class="meta-item meta-added-date" title="Added: ${formatDateFull(entry.dateAdded)}">Added ${timeAgo(entry.dateAdded)}</span>
-          ${(entry.visitCount || 0) > 0 ? `
+          ${normalizeVisitCount(entry.visitCount) > 0 ? `
             <span class="meta-dot"></span>
-            <span class="meta-item">${entry.visitCount} visit${entry.visitCount !== 1 ? 's' : ''}</span>
+            <span class="meta-item">${escapeHtml(String(normalizeVisitCount(entry.visitCount)))} visit${normalizeVisitCount(entry.visitCount) !== 1 ? 's' : ''}</span>
           ` : ''}
         </div>
         <div class="card-footer-right">
@@ -325,7 +326,7 @@ export function renderTableRow(entry: BookmarkEntry, folderMap?: Map<string, Fol
       ${(entry.categories || []).map(cat => `<span class="tag" ${getCategoryTagStyle(cat)}>${escapeHtml(cat)}</span>`).join('')}
     </div>
     <div class="table-cell-visits">
-      ${(entry.visitCount || 0) > 0 ? `${entry.visitCount} visit${entry.visitCount !== 1 ? 's' : ''}` : '—'}
+      ${normalizeVisitCount(entry.visitCount) > 0 ? `${escapeHtml(String(normalizeVisitCount(entry.visitCount)))} visit${normalizeVisitCount(entry.visitCount) !== 1 ? 's' : ''}` : '—'}
     </div>
     <div class="table-cell-date" title="Added: ${formatDateFull(entry.dateAdded)}">
       ${timeAgo(entry.dateAdded)}
@@ -565,7 +566,8 @@ export function renderCardsOnly(): void {
         activeCatFilterBannerLeft.innerHTML = `
           <span>Filtering by category:</span>
           ${activeCats.map(cat => {
-            const color = (state.categoryColors && state.categoryColors[cat.toLowerCase()]) || 'var(--accent)';
+            const rawColor = state.categoryColors && state.categoryColors[cat.toLowerCase()];
+            const color = sanitizeHexColor(rawColor, '') || 'var(--accent)';
             return `<span class="active-cat-filter-tag" style="background: color-mix(in srgb, ${color} 18%, transparent); color: ${color}; border: 1px solid color-mix(in srgb, ${color} 40%, transparent);">${escapeHtml(cat)}</span>`;
           }).join(' ')}
           <span style="color: var(--text-secondary); font-size: 0.78rem;">(${showing} website${showing !== 1 ? 's' : ''})</span>

@@ -1,12 +1,12 @@
 import type { BookmarkEntry } from '../../types';
 import { state } from '../../core/state';
 import { STORAGE_KEY } from '../../core/constants';
-import { getLatestStoredEntries, saveEntries, notifyOtherTabs } from '../../core/storage';
+import { getLatestStoredEntries, saveEntries, notifyOtherTabs, normalizeVisitCount } from '../../core/storage';
 import {
   escapeHtml,
   showToast,
   generateId,
-  ensureProtocol,
+  sanitizeHttpUrl,
   getFaviconUrl
 } from '../../utils/dom';
 import { urlToDataUrl } from '../../utils/icon-converter';
@@ -374,8 +374,13 @@ export async function addEntry(data: {
   categories?: string[];
   isFavorite?: boolean;
 }, onUpdate?: () => void): Promise<void> {
+  const safeUrl = sanitizeHttpUrl(data.url);
+  if (!safeUrl) {
+    showToast('Only http:// and https:// URLs are supported.');
+    return;
+  }
   const now = new Date().toISOString();
-  const rawIcon = data.icon || data.iconUrl || getFaviconUrl(data.url);
+  const rawIcon = data.icon || data.iconUrl || getFaviconUrl(safeUrl);
   const initialFolderIds = data.folderIds !== undefined
     ? data.folderIds
     : data.folderId
@@ -386,7 +391,7 @@ export async function addEntry(data: {
     {
       id: generateId(),
       name: data.name,
-      url: ensureProtocol(data.url),
+      url: safeUrl,
       description: data.description || '',
       iconUrl: rawIcon,
       folderIds: [],
@@ -447,8 +452,13 @@ export async function updateEntry(id: string, data: {
   categories?: string[];
   isFavorite?: boolean;
 }, onUpdate?: () => void): Promise<void> {
+  const safeUrl = sanitizeHttpUrl(data.url);
+  if (!safeUrl) {
+    showToast('Only http:// and https:// URLs are supported.');
+    return;
+  }
   const diskList = getLatestStoredEntries();
-  const rawIcon = data.icon || data.iconUrl || getFaviconUrl(data.url);
+  const rawIcon = data.icon || data.iconUrl || getFaviconUrl(safeUrl);
   let target = diskList.find(e => e.id === id);
 
   if (!target) {
@@ -461,7 +471,7 @@ export async function updateEntry(id: string, data: {
       {
         id,
         name: data.name,
-        url: ensureProtocol(data.url),
+        url: safeUrl,
         description: data.description || '',
         iconUrl: rawIcon,
         folderIds: [],
@@ -480,7 +490,7 @@ export async function updateEntry(id: string, data: {
     diskList.push(target);
   } else {
     target.name = data.name;
-    target.url = ensureProtocol(data.url);
+    target.url = safeUrl;
     target.description = data.description || '';
     target.iconUrl = rawIcon;
     delete target.icon;
@@ -623,10 +633,15 @@ export function visitEntry(id: string, onUpdate?: () => void): void {
   const diskList = getLatestStoredEntries();
   const entry = diskList.find(e => e.id === id);
   if (!entry) return;
-  entry.visitCount = (entry.visitCount || 0) + 1;
+  const safeUrl = sanitizeHttpUrl(entry.url);
+  if (!safeUrl) {
+    showToast('Blocked unsafe URL scheme (only http:// and https:// are allowed).');
+    return;
+  }
+  entry.visitCount = normalizeVisitCount(entry.visitCount) + 1;
   entry.lastVisited = new Date().toISOString();
   (entry as any).dateModified = new Date().toISOString();
   saveEntries(diskList);
-  window.open(entry.url, '_blank', 'noopener,noreferrer');
+  window.open(safeUrl, '_blank', 'noopener,noreferrer');
   if (onUpdate) onUpdate();
 }

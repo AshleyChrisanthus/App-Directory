@@ -335,8 +335,28 @@
       };
     }
   }
+  function normalizeVisitCount(value) {
+    return typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
+  }
   function migrateEntry(entry) {
-    if (!entry) return null;
+    if (!entry || typeof entry !== "object") return null;
+    const rawUrl = typeof entry.url === "string" ? entry.url.trim() : "";
+    if (rawUrl && !/^https?:\/\//i.test(rawUrl) && /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(rawUrl)) {
+      return null;
+    }
+    if (rawUrl) {
+      try {
+        const candidate = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+        const parsed = new URL(candidate);
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+          return null;
+        }
+        entry.url = parsed.href;
+      } catch {
+        return null;
+      }
+    }
+    entry.visitCount = normalizeVisitCount(entry.visitCount);
     if (!entry.id) {
       entry.id = "entry_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 9);
     }
@@ -594,13 +614,47 @@
     if (days < 30) return `${days}d ago`;
     return formatDate(iso);
   }
-  function ensureProtocol(url) {
-    if (!url) return "";
-    let clean = url.trim();
-    if (!/^https?:\/\//i.test(clean)) {
-      clean = "https://" + clean;
+  var CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/;
+  var EXPLICIT_SCHEME_REGEX = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+  function sanitizeHexColor(value, fallback = "#0a84ff") {
+    if (typeof value !== "string") return fallback;
+    const trimmed = value.trim();
+    if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) {
+      return trimmed.toLowerCase();
     }
-    return clean;
+    const shortMatch = trimmed.match(/^#([0-9a-fA-F])([0-9a-fA-F])([0-9a-fA-F])$/);
+    if (shortMatch) {
+      return `#${shortMatch[1]}${shortMatch[1]}${shortMatch[2]}${shortMatch[2]}${shortMatch[3]}${shortMatch[3]}`.toLowerCase();
+    }
+    return fallback;
+  }
+  function sanitizeHttpUrl(url) {
+    if (typeof url !== "string") return null;
+    const trimmed = url.trim();
+    if (!trimmed || CONTROL_CHAR_REGEX.test(trimmed)) return null;
+    if (EXPLICIT_SCHEME_REGEX.test(trimmed)) {
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+          return parsed.href;
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    }
+    try {
+      const parsed = new URL("https://" + trimmed);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        return parsed.href;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+  function ensureProtocol(url) {
+    return sanitizeHttpUrl(url) ?? "";
   }
   function getDomain(url) {
     if (!url) return "";
@@ -1989,10 +2043,12 @@
   }
   function getCategoryTagStyle(categoryName) {
     if (!categoryName) return "";
-    const color = state.categoryColors[categoryName.toLowerCase()];
+    const rawColor = state.categoryColors[categoryName.toLowerCase()];
+    if (!rawColor) return "";
+    const color = sanitizeHexColor(rawColor, "");
     if (!color) return "";
     const rgb = hexToRgb(color);
-    if (!rgb) return `style="color: ${color};"`;
+    if (!rgb) return "";
     const isDark = document.documentElement.getAttribute("data-theme") !== "light";
     const bgAlpha = isDark ? 0.2 : 0.12;
     const borderAlpha = isDark ? 0.4 : 0.25;
@@ -2255,8 +2311,8 @@
     }
     sorted.forEach((cat) => {
       const key = cat.toLowerCase();
-      const currentColor = state.categoryColors[key] || "#0a84ff";
-      const hasCustom = !!state.categoryColors[key];
+      const currentColor = sanitizeHexColor(state.categoryColors[key], "#0a84ff");
+      const hasCustom = !!sanitizeHexColor(state.categoryColors[key], "");
       const row = document.createElement("div");
       row.className = "cat-color-row";
       row.innerHTML = `
@@ -2372,7 +2428,14 @@
         localStorage.setItem(CUSTOM_THEME_KEY, JSON.stringify(state.customThemeColors));
       }
       if (config.categoryColors && typeof config.categoryColors === "object") {
-        state.categoryColors = config.categoryColors;
+        const sanitized = {};
+        for (const [k, v] of Object.entries(config.categoryColors)) {
+          const cleanHex = sanitizeHexColor(v, "");
+          if (cleanHex) {
+            sanitized[k.toLowerCase()] = cleanHex;
+          }
+        }
+        state.categoryColors = sanitized;
         localStorage.setItem(CAT_COLORS_KEY, JSON.stringify(state.categoryColors));
       }
       const nextMode = getStoredThemeMode();
@@ -4286,7 +4349,7 @@
       <div class="add-bm-item-left">
         <input type="checkbox" class="add-bm-checkbox" ${isSelected ? "checked" : ""}>
         <div class="add-bm-item-icon">
-          <img src="${escapeHtml(iconUrl)}" alt="" onerror="this.src='https://t1.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=${encodeURIComponent(entry.url)}&size=64'">
+          <img src="${escapeHtml(iconUrl)}" alt="">
         </div>
         <div class="add-bm-item-info">
           <div class="add-bm-item-name">${escapeHtml(entry.name)}</div>
@@ -4298,6 +4361,21 @@
         ${folderBadgesHtml}
       </div>
     `;
+      const iconImg = item.querySelector(".add-bm-item-icon img");
+      if (iconImg) {
+        const fallbackFavicon = getFaviconUrl(entry.url);
+        iconImg.addEventListener("error", () => {
+          if (fallbackFavicon && iconImg.src !== fallbackFavicon && !iconImg.dataset.fallbackTried) {
+            iconImg.dataset.fallbackTried = "1";
+            iconImg.addEventListener("error", () => {
+              if (iconImg.parentElement) iconImg.parentElement.textContent = "\u{1F310}";
+            }, { once: true });
+            iconImg.src = fallbackFavicon;
+          } else if (iconImg.parentElement) {
+            iconImg.parentElement.textContent = "\u{1F310}";
+          }
+        }, { once: true });
+      }
       item.addEventListener("click", (e) => {
         const cb = item.querySelector(".add-bm-checkbox");
         if (e.target !== cb && cb) {
@@ -5137,13 +5215,13 @@
   }
 
   // src/extension/pageUtils.ts
-  var CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/;
-  var EXPLICIT_SCHEME_REGEX = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
-  function sanitizeHttpUrl(url) {
+  var CONTROL_CHAR_REGEX2 = /[\u0000-\u001F\u007F]/;
+  var EXPLICIT_SCHEME_REGEX2 = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+  function sanitizeHttpUrl2(url) {
     if (typeof url !== "string") return null;
     const trimmed = url.trim();
-    if (!trimmed || CONTROL_CHAR_REGEX.test(trimmed)) return null;
-    if (EXPLICIT_SCHEME_REGEX.test(trimmed)) {
+    if (!trimmed || CONTROL_CHAR_REGEX2.test(trimmed)) return null;
+    if (EXPLICIT_SCHEME_REGEX2.test(trimmed)) {
       try {
         const parsed = new URL(trimmed);
         if (parsed.protocol === "http:" || parsed.protocol === "https:") {
@@ -6418,14 +6496,19 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
     state.editingId = null;
   }
   async function addEntry(data, onUpdate) {
+    const safeUrl = sanitizeHttpUrl(data.url);
+    if (!safeUrl) {
+      showToast("Only http:// and https:// URLs are supported.");
+      return;
+    }
     const now = (/* @__PURE__ */ new Date()).toISOString();
-    const rawIcon = data.icon || data.iconUrl || getFaviconUrl(data.url);
+    const rawIcon = data.icon || data.iconUrl || getFaviconUrl(safeUrl);
     const initialFolderIds = data.folderIds !== void 0 ? data.folderIds : data.folderId ? [data.folderId] : [];
     const entry = syncLegacyFolderFields(
       {
         id: generateId(),
         name: data.name,
-        url: ensureProtocol(data.url),
+        url: safeUrl,
         description: data.description || "",
         iconUrl: rawIcon,
         folderIds: [],
@@ -6470,8 +6553,13 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
     }
   }
   async function updateEntry(id, data, onUpdate) {
+    const safeUrl = sanitizeHttpUrl(data.url);
+    if (!safeUrl) {
+      showToast("Only http:// and https:// URLs are supported.");
+      return;
+    }
     const diskList = getLatestStoredEntries();
-    const rawIcon = data.icon || data.iconUrl || getFaviconUrl(data.url);
+    const rawIcon = data.icon || data.iconUrl || getFaviconUrl(safeUrl);
     let target = diskList.find((e) => e.id === id);
     if (!target) {
       const nextFolderIds = data.folderIds !== void 0 ? data.folderIds : data.folderId ? [data.folderId] : [];
@@ -6479,7 +6567,7 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
         {
           id,
           name: data.name,
-          url: ensureProtocol(data.url),
+          url: safeUrl,
           description: data.description || "",
           iconUrl: rawIcon,
           folderIds: [],
@@ -6498,7 +6586,7 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
       diskList.push(target);
     } else {
       target.name = data.name;
-      target.url = ensureProtocol(data.url);
+      target.url = safeUrl;
       target.description = data.description || "";
       target.iconUrl = rawIcon;
       delete target.icon;
@@ -6612,11 +6700,16 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
     const diskList = getLatestStoredEntries();
     const entry = diskList.find((e) => e.id === id);
     if (!entry) return;
-    entry.visitCount = (entry.visitCount || 0) + 1;
+    const safeUrl = sanitizeHttpUrl(entry.url);
+    if (!safeUrl) {
+      showToast("Blocked unsafe URL scheme (only http:// and https:// are allowed).");
+      return;
+    }
+    entry.visitCount = normalizeVisitCount(entry.visitCount) + 1;
     entry.lastVisited = (/* @__PURE__ */ new Date()).toISOString();
     entry.dateModified = (/* @__PURE__ */ new Date()).toISOString();
     saveEntries(diskList);
-    window.open(entry.url, "_blank", "noopener,noreferrer");
+    window.open(safeUrl, "_blank", "noopener,noreferrer");
     if (onUpdate) onUpdate();
   }
 
@@ -6763,7 +6856,7 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
     const totalSites = visibleEntries.length;
     let totalLaunches = 0;
     visibleEntries.forEach((e) => {
-      totalLaunches += e.visitCount || 0;
+      totalLaunches += normalizeVisitCount(e.visitCount);
     });
     const allCats = getAllCategories();
     const totalFolders = state.folders.length;
@@ -6771,24 +6864,24 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
       insightsHeaderStats.innerHTML = `
       <div class="insights-stat-pill" title="Total visible bookmarks">
         <span>Sites:</span>
-        <span class="insights-stat-num">${totalSites}</span>
+        <span class="insights-stat-num">${escapeHtml(String(totalSites))}</span>
       </div>
       <div class="insights-stat-pill" title="Total launches / clicks">
         <span>Launches:</span>
-        <span class="insights-stat-num">${totalLaunches}</span>
+        <span class="insights-stat-num">${escapeHtml(String(totalLaunches))}</span>
       </div>
       <div class="insights-stat-pill" title="Unique categories">
         <span>Categories:</span>
-        <span class="insights-stat-num">${allCats.length}</span>
+        <span class="insights-stat-num">${escapeHtml(String(allCats.length))}</span>
       </div>
       <div class="insights-stat-pill" title="Collections created">
         <span>Collections:</span>
-        <span class="insights-stat-num">${totalFolders}</span>
+        <span class="insights-stat-num">${escapeHtml(String(totalFolders))}</span>
       </div>
     `;
     }
     if (!insightsBody) return;
-    const visitedSites = [...visibleEntries].filter((e) => (e.visitCount || 0) > 0).sort((a, b) => (b.visitCount || 0) - (a.visitCount || 0)).slice(0, 6);
+    const visitedSites = [...visibleEntries].filter((e) => normalizeVisitCount(e.visitCount) > 0).sort((a, b) => normalizeVisitCount(b.visitCount) - normalizeVisitCount(a.visitCount)).slice(0, 6);
     const recentlyAdded = [...visibleEntries].sort((a, b) => new Date(b.dateAdded || 0).getTime() - new Date(a.dateAdded || 0).getTime()).slice(0, 5);
     const catCounts = {};
     let totalCatAssignments = 0;
@@ -6831,16 +6924,17 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
     } else {
       visitedSites.forEach((site) => {
         const siteIcon = site.iconUrl || site.icon;
+        const safeVisits = normalizeVisitCount(site.visitCount);
         html += `
         <div class="speed-dial-card" data-id="${escapeHtml(site.id)}" title="Launch ${escapeHtml(
           site.name
-        )} (${site.visitCount} visits)">
+        )} (${escapeHtml(String(safeVisits))} visits)">
           <div class="speed-dial-icon">
             ${siteIcon ? `<img src="${escapeHtml(siteIcon)}" alt="" onerror="this.parentElement.innerHTML='\u{1F310}'">` : "\u{1F310}"}
           </div>
           <div class="speed-dial-info">
             <span class="speed-dial-name">${escapeHtml(site.name)}</span>
-            <span class="speed-dial-visits">\u{1F680} ${site.visitCount} visit${site.visitCount !== 1 ? "s" : ""}</span>
+            <span class="speed-dial-visits">\u{1F680} ${escapeHtml(String(safeVisits))} visit${safeVisits !== 1 ? "s" : ""}</span>
           </div>
         </div>
       `;
@@ -7207,9 +7301,9 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
       <div class="card-footer-row">
         <div class="card-footer-left">
           <span class="meta-item meta-added-date" title="Added: ${formatDateFull(entry.dateAdded)}">Added ${timeAgo(entry.dateAdded)}</span>
-          ${(entry.visitCount || 0) > 0 ? `
+          ${normalizeVisitCount(entry.visitCount) > 0 ? `
             <span class="meta-dot"></span>
-            <span class="meta-item">${entry.visitCount} visit${entry.visitCount !== 1 ? "s" : ""}</span>
+            <span class="meta-item">${escapeHtml(String(normalizeVisitCount(entry.visitCount)))} visit${normalizeVisitCount(entry.visitCount) !== 1 ? "s" : ""}</span>
           ` : ""}
         </div>
         <div class="card-footer-right">
@@ -7363,7 +7457,7 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
       ${(entry.categories || []).map((cat) => `<span class="tag" ${getCategoryTagStyle(cat)}>${escapeHtml(cat)}</span>`).join("")}
     </div>
     <div class="table-cell-visits">
-      ${(entry.visitCount || 0) > 0 ? `${entry.visitCount} visit${entry.visitCount !== 1 ? "s" : ""}` : "\u2014"}
+      ${normalizeVisitCount(entry.visitCount) > 0 ? `${escapeHtml(String(normalizeVisitCount(entry.visitCount)))} visit${normalizeVisitCount(entry.visitCount) !== 1 ? "s" : ""}` : "\u2014"}
     </div>
     <div class="table-cell-date" title="Added: ${formatDateFull(entry.dateAdded)}">
       ${timeAgo(entry.dateAdded)}
@@ -7572,7 +7666,8 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
           activeCatFilterBannerLeft.innerHTML = `
           <span>Filtering by category:</span>
           ${activeCats.map((cat) => {
-            const color = state.categoryColors && state.categoryColors[cat.toLowerCase()] || "var(--accent)";
+            const rawColor = state.categoryColors && state.categoryColors[cat.toLowerCase()];
+            const color = sanitizeHexColor(rawColor, "") || "var(--accent)";
             return `<span class="active-cat-filter-tag" style="background: color-mix(in srgb, ${color} 18%, transparent); color: ${color}; border: 1px solid color-mix(in srgb, ${color} 40%, transparent);">${escapeHtml(cat)}</span>`;
           }).join(" ")}
           <span style="color: var(--text-secondary); font-size: 0.78rem;">(${showing} website${showing !== 1 ? "s" : ""})</span>
@@ -8100,7 +8195,12 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
       if (visitBtn) {
         visitBtn.addEventListener("click", (e) => {
           e.stopPropagation();
-          window.open(entry.url, "_blank", "noopener,noreferrer");
+          const safeUrl = sanitizeHttpUrl(entry.url);
+          if (!safeUrl) {
+            showToast("Blocked unsafe URL scheme (only http:// and https:// are allowed).");
+            return;
+          }
+          window.open(safeUrl, "_blank", "noopener,noreferrer");
         });
       }
       const deleteBtn = row.querySelector(".health-delete-btn");
@@ -9000,7 +9100,7 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
       } else if (type === "APP_DIRECTORY_EXTENSION_SETTINGS" && data.settings) {
         syncSettingsFromExtension(data.settings);
       } else if (type === "APP_DIRECTORY_NEW_BOOKMARK" && entry) {
-        const safeUrl = sanitizeHttpUrl(entry.url);
+        const safeUrl = sanitizeHttpUrl2(entry.url);
         if (!safeUrl) return;
         const migrated = migrateEntry({ ...entry, url: safeUrl });
         if (!migrated) return;
@@ -9039,7 +9139,7 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
           delete cleanRaw.__pendingOp;
           if (op === "update") {
             if (!cleanRaw.id || !cleanRaw.url) continue;
-            const nextUrl = sanitizeHttpUrl(String(cleanRaw.url).trim());
+            const nextUrl = sanitizeHttpUrl2(String(cleanRaw.url).trim());
             if (!nextUrl) continue;
             const dedupeKey2 = `update:${cleanRaw.id}:${cleanRaw.dateModified || nextUrl}`;
             if (isDuplicateBookmark(dedupeKey2)) {
@@ -9066,7 +9166,7 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
             }
             continue;
           }
-          const safeUrl = sanitizeHttpUrl(cleanRaw.url);
+          const safeUrl = sanitizeHttpUrl2(cleanRaw.url);
           if (!safeUrl) continue;
           const item = migrateEntry({ ...cleanRaw, url: safeUrl });
           if (!item) continue;
@@ -9264,11 +9364,13 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
           }
         }
         const folderIds = matchedFolderId ? [matchedFolderId] : [];
-        const resolvedIcon = iconUrl || getFaviconUrl(rawUrl);
+        const safeUrl = sanitizeHttpUrl(rawUrl);
+        if (!safeUrl) continue;
+        const resolvedIcon = iconUrl || getFaviconUrl(safeUrl);
         const entry = {
           id: generateId(),
           name: title,
-          url: ensureProtocol(rawUrl),
+          url: safeUrl,
           description: "",
           icon: resolvedIcon,
           iconUrl: resolvedIcon,
@@ -9380,7 +9482,9 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
         const existingNormalizedUrls = new Set(diskList.map((item) => normalizeUrlForDuplicateCheck(item.url)));
         let imported = 0;
         valid.forEach((item) => {
-          const norm = normalizeUrlForDuplicateCheck(item.url);
+          const safeUrl = sanitizeHttpUrl(item.url);
+          if (!safeUrl) return;
+          const norm = normalizeUrlForDuplicateCheck(safeUrl);
           if (!existingNormalizedUrls.has(norm)) {
             let cats = item.categories || [];
             if (!Array.isArray(cats) || cats.length === 0) {
@@ -9390,13 +9494,13 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
                 cats = [];
               }
             }
-            const resolvedIcon = item.iconUrl || item.icon || getFaviconUrl(item.url);
+            const resolvedIcon = item.iconUrl || item.icon || getFaviconUrl(safeUrl);
             const folderIds = getEntryFolderIds(item);
             const hiddenFromMain = folderIds.length > 0 ? Boolean(item.hiddenFromMain) : false;
             diskList.push({
               id: item.id || generateId(),
               name: item.name,
-              url: ensureProtocol(item.url),
+              url: safeUrl,
               description: item.description || "",
               iconUrl: resolvedIcon,
               folderIds,
@@ -9405,7 +9509,7 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
               categories: cats,
               dateAdded: item.dateAdded || (/* @__PURE__ */ new Date()).toISOString(),
               dateModified: item.dateModified || item.dateAdded || (/* @__PURE__ */ new Date()).toISOString(),
-              visitCount: item.visitCount || 0,
+              visitCount: normalizeVisitCount(item.visitCount),
               lastVisited: item.lastVisited || null,
               isFavorite: item.isFavorite || false,
               health: item.health
@@ -9578,8 +9682,10 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
     const entryMap = /* @__PURE__ */ new Map();
     const processEntry = (entry) => {
       if (!entry || !entry.id) return;
+      const safeUrl = sanitizeHttpUrl(entry.url);
+      if (!safeUrl) return;
       const normalized = syncLegacyFolderFields(
-        { ...entry },
+        { ...entry, url: safeUrl, visitCount: normalizeVisitCount(entry.visitCount) },
         getEntryFolderIds(entry),
         Boolean(entry.hiddenFromMain)
       );
@@ -11144,6 +11250,10 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
     }
     if (!entryUrl.value.trim()) {
       entryUrl.classList.add("error");
+      valid = false;
+    } else if (!sanitizeHttpUrl(entryUrl.value.trim())) {
+      entryUrl.classList.add("error");
+      showToast("Only http:// and https:// URLs are supported.");
       valid = false;
     }
     if (!valid) return;

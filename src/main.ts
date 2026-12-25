@@ -1,7 +1,7 @@
 import { state } from './core/state';
 import { initStorage, reloadFromStorage, onBroadcastMessage, notifyOtherTabs } from './core/storage';
 import { PIN_FAVORITES_KEY, FILTER_MODE_KEY } from './core/constants';
-import { showToast } from './utils/dom';
+import { showToast, sanitizeHttpUrl } from './utils/dom';
 import { isUserCollectionId } from './utils/collections';
 
 // Theme & Navigation
@@ -313,6 +313,10 @@ function handleSubmit(e: Event): void {
   }
   if (!entryUrl.value.trim()) {
     entryUrl.classList.add('error');
+    valid = false;
+  } else if (!sanitizeHttpUrl(entryUrl.value.trim())) {
+    entryUrl.classList.add('error');
+    showToast('Only http:// and https:// URLs are supported.');
     valid = false;
   }
 

@@ -2,7 +2,7 @@ import type { BookmarkHealth } from '../../types';
 import { state } from '../../core/state';
 import { getLatestStoredEntries, saveEntries } from '../../core/storage';
 import { DomainCircuitBreaker } from '../../core/queue';
-import { getDomain, escapeHtml, showToast, timeAgo } from '../../utils/dom';
+import { getDomain, escapeHtml, showToast, timeAgo, sanitizeHttpUrl } from '../../utils/dom';
 
 let isHealthScanning = false;
 let healthAbortRequested = false;
@@ -274,7 +274,12 @@ export function renderHealthModalList(
     if (visitBtn) {
       visitBtn.addEventListener('click', e => {
         e.stopPropagation();
-        window.open(entry.url, '_blank', 'noopener,noreferrer');
+        const safeUrl = sanitizeHttpUrl(entry.url);
+        if (!safeUrl) {
+          showToast('Blocked unsafe URL scheme (only http:// and https:// are allowed).');
+          return;
+        }
+        window.open(safeUrl, '_blank', 'noopener,noreferrer');
       });
     }
 
