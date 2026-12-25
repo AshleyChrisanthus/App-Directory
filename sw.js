@@ -1,5 +1,5 @@
 // Service Worker for App Directory PWA
-const CACHE_NAME = 'app-directory-1faf8ae1-c1160740';
+const CACHE_NAME = 'app-directory-d2ea41bb-57830093';
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',

@@ -3,8 +3,6 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 
-process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
-
 function getApiKey() {
   if (process.env.HERENOW_API_KEY) return process.env.HERENOW_API_KEY.trim();
   const credPath = path.join(os.homedir(), '.herenow', 'credentials');
@@ -140,8 +138,22 @@ async function deploy(targetSlug = 'smooth-harbor-jsy6') {
   console.log('=============================================\n');
 }
 
+const TLS_ERROR_CODES = new Set([
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+  'CERT_HAS_EXPIRED'
+]);
+
 const targetSlug = process.argv[2] || 'smooth-harbor-jsy6';
 deploy(targetSlug).catch(err => {
   console.error('Deployment error:', err);
+  const code = err?.cause?.code || err?.code;
+  if (code && TLS_ERROR_CODES.has(code)) {
+    console.error(
+      'Tip: TLS certificate verification is enforced. On corporate proxies, ensure the proxy CA is trusted in your OS store (used via node --use-system-ca) or pass NODE_EXTRA_CA_CERTS=/path/to/ca.pem.'
+    );
+  }
   process.exit(1);
 });

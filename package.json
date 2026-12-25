@@ -10,7 +10,7 @@
     "build:all": "npm run build && npm run build:extension",
     "typecheck": "tsc --noEmit",
     "watch": "node scripts/build.js --watch",
-    "deploy": "node scripts/deploy_herenow.js"
+    "deploy": "node --use-system-ca scripts/deploy_herenow.js"
   },
   "devDependencies": {
     "@types/chrome": "^0.2.9",
