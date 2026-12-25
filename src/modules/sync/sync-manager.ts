@@ -1,7 +1,7 @@
 import type { BookmarkEntry, Folder } from '../../types';
 import { state } from '../../core/state';
 import { loadEntries, loadFolders, saveEntries, saveFolders } from '../../core/storage';
-import { showToast } from '../../utils/dom';
+import { showToast, getFaviconUrl } from '../../utils/dom';
 import type {
   SyncConfig,
   SyncStatus,
@@ -38,6 +38,45 @@ const CONFIG_STORAGE_KEY = 'appDirectory_sync_config_v1';
 
 const TOMBSTONES_STORAGE_KEY = 'appDirectory_sync_tombstones_v1';
 const DEVICE_ID_KEY = 'appDirectory_device_id';
+const MAX_SYNC_ICON_DATA_URI_LENGTH = 32768; // 32 KB cap for non-custom inline icons during sync
+
+function prepareEntriesForSync(entries: BookmarkEntry[]): BookmarkEntry[] {
+  return entries.map((entry) => {
+    if (!entry || entry.customIcon) return entry;
+
+    let changed = false;
+    let nextIconUrl = entry.iconUrl;
+    let nextIcon = entry.icon;
+
+    if (
+      typeof entry.iconUrl === 'string' &&
+      entry.iconUrl.startsWith('data:') &&
+      entry.iconUrl.length > MAX_SYNC_ICON_DATA_URI_LENGTH
+    ) {
+      nextIconUrl = getFaviconUrl(entry.url);
+      changed = true;
+    }
+
+    if (
+      typeof entry.icon === 'string' &&
+      entry.icon.startsWith('data:') &&
+      entry.icon.length > MAX_SYNC_ICON_DATA_URI_LENGTH
+    ) {
+      nextIcon = undefined;
+      changed = true;
+    }
+
+    if (!changed) return entry;
+
+    const copy: BookmarkEntry = { ...entry, iconUrl: nextIconUrl };
+    if (nextIcon === undefined) {
+      delete copy.icon;
+    } else {
+      copy.icon = nextIcon;
+    }
+    return copy;
+  });
+}
 
 class SyncManager {
   private config: SyncConfig | null = null;
@@ -216,7 +255,7 @@ class SyncManager {
       version: 1,
       updatedAt: new Date().toISOString(),
       deviceId,
-      entries: localEntries,
+      entries: prepareEntriesForSync(localEntries),
       folders: localFolders,
       tombstones: localTombstones
     };
@@ -438,7 +477,7 @@ class SyncManager {
         version: 1,
         updatedAt: new Date().toISOString(),
         deviceId: this.config.deviceId,
-        entries: mergedEntries,
+        entries: prepareEntriesForSync(mergedEntries),
         folders: mergedFolders,
         tombstones: mergedTombstones
       };

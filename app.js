@@ -10295,6 +10295,31 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
   var CONFIG_STORAGE_KEY = "appDirectory_sync_config_v1";
   var TOMBSTONES_STORAGE_KEY = "appDirectory_sync_tombstones_v1";
   var DEVICE_ID_KEY = "appDirectory_device_id";
+  var MAX_SYNC_ICON_DATA_URI_LENGTH = 32768;
+  function prepareEntriesForSync(entries) {
+    return entries.map((entry) => {
+      if (!entry || entry.customIcon) return entry;
+      let changed = false;
+      let nextIconUrl = entry.iconUrl;
+      let nextIcon = entry.icon;
+      if (typeof entry.iconUrl === "string" && entry.iconUrl.startsWith("data:") && entry.iconUrl.length > MAX_SYNC_ICON_DATA_URI_LENGTH) {
+        nextIconUrl = getFaviconUrl(entry.url);
+        changed = true;
+      }
+      if (typeof entry.icon === "string" && entry.icon.startsWith("data:") && entry.icon.length > MAX_SYNC_ICON_DATA_URI_LENGTH) {
+        nextIcon = void 0;
+        changed = true;
+      }
+      if (!changed) return entry;
+      const copy = { ...entry, iconUrl: nextIconUrl };
+      if (nextIcon === void 0) {
+        delete copy.icon;
+      } else {
+        copy.icon = nextIcon;
+      }
+      return copy;
+    });
+  }
   var SyncManager = class {
     constructor() {
       __publicField(this, "config", null);
@@ -10454,7 +10479,7 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
         version: 1,
         updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
         deviceId,
-        entries: localEntries,
+        entries: prepareEntriesForSync(localEntries),
         folders: localFolders,
         tombstones: localTombstones
       };
@@ -10613,7 +10638,7 @@ You MUST output strictly a valid JSON object matching this schema with no markdo
           version: 1,
           updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
           deviceId: this.config.deviceId,
-          entries: mergedEntries,
+          entries: prepareEntriesForSync(mergedEntries),
           folders: mergedFolders,
           tombstones: mergedTombstones
         };

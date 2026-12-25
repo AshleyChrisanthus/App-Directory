@@ -16,7 +16,7 @@
  */
 
 const VAULT_ID_REGEX = /^[A-Za-z0-9_-]{32,64}$/;
-const MAX_BODY_BYTES = 1024 * 1024; // 1 MiB
+const MAX_BODY_BYTES = 24 * 1024 * 1024; // 24 MiB (just under Cloudflare KV's 25 MiB limit)
 const DEFAULT_ALLOWED_ORIGINS = ['https://smooth-harbor-jsy6.here.now'];
 const VAULT_TTL_SECONDS = 60 * 60 * 24 * 180; // 180 days
 
@@ -113,6 +113,11 @@ export default {
 
     const corsHeaders = buildCorsHeaders(request, env, false);
 
+    // Health check route
+    if (url.pathname === '/api/health' && request.method === 'GET') {
+      return jsonResponse({ ok: true, service: 'e2ee-sync-worker' }, 200, corsHeaders);
+    }
+
     // Route: /api/vault/:vaultId
     const match = url.pathname.match(/^\/api\/vault\/([^/]+)$/);
     if (!match) {
@@ -164,13 +169,13 @@ export default {
         if (contentLengthHeader) {
           const declaredLen = Number.parseInt(contentLengthHeader, 10);
           if (Number.isFinite(declaredLen) && declaredLen > MAX_BODY_BYTES) {
-            return jsonResponse({ error: 'Payload too large (max 1 MiB)' }, 413, corsHeaders);
+            return jsonResponse({ error: 'Payload too large (max 24 MiB)' }, 413, corsHeaders);
           }
         }
 
         const bodyBuf = await request.arrayBuffer();
         if (bodyBuf.byteLength > MAX_BODY_BYTES) {
-          return jsonResponse({ error: 'Payload too large (max 1 MiB)' }, 413, corsHeaders);
+          return jsonResponse({ error: 'Payload too large (max 24 MiB)' }, 413, corsHeaders);
         }
 
         let incoming;
