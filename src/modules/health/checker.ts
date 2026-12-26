@@ -1,4 +1,4 @@
-import type { BookmarkHealth } from '../../types';
+import type { BookmarkEntry, BookmarkHealth } from '../../types';
 import { state } from '../../core/state';
 import { getLatestStoredEntries, saveEntry, saveEntriesBatch } from '../../core/storage';
 import { DomainCircuitBreaker } from '../../core/queue';
@@ -88,6 +88,216 @@ let savedHealthEditCallback: ((id: string) => void) | null = null;
 let savedHealthDeleteCallback: ((id: string) => void) | null = null;
 let savedHealthUpdateCallback: (() => void) | null = null;
 
+type HealthStatusKey = 'healthy' | 'broken' | 'untested';
+
+const healthRowMap = new Map<string, HTMLDivElement>();
+const boundHealthLists = new WeakSet<HTMLElement>();
+let healthSummaryCounts = { total: 0, healthy: 0, broken: 0, untested: 0 };
+
+function getHealthStatusKey(entry: BookmarkEntry): HealthStatusKey {
+  if (entry.health?.status === 'healthy') return 'healthy';
+  if (entry.health?.status === 'broken') return 'broken';
+  return 'untested';
+}
+
+function buildHealthStatusBadgeHtml(entry: BookmarkEntry, isChecking: boolean): string {
+  if (isChecking) {
+    return '<span class="health-status-badge checking">⚡ Testing…</span>';
+  }
+  if (entry.health?.status === 'healthy') {
+    return `<span class="health-status-badge healthy" title="Tested ${
+      entry.health?.lastChecked ? timeAgo(entry.health.lastChecked) : ''
+    }">🟢 Healthy</span>`;
+  }
+  if (entry.health?.status === 'broken') {
+    return `<span class="health-status-badge broken" title="${escapeHtml(
+      entry.health?.error || 'Dead link'
+    )}">⚠️ ${escapeHtml(entry.health?.error || 'Broken')}</span>`;
+  }
+  return '<span class="health-status-badge untested">⚪ Untested</span>';
+}
+
+function writeHealthSummaryNodes(): void {
+  const healthStatTotal = document.getElementById('healthStatTotal');
+  const healthStatHealthy = document.getElementById('healthStatHealthy');
+  const healthStatBroken = document.getElementById('healthStatBroken');
+  const healthStatUntested = document.getElementById('healthStatUntested');
+
+  if (healthStatTotal) healthStatTotal.textContent = String(healthSummaryCounts.total);
+  if (healthStatHealthy) healthStatHealthy.textContent = String(healthSummaryCounts.healthy);
+  if (healthStatBroken) healthStatBroken.textContent = String(healthSummaryCounts.broken);
+  if (healthStatUntested) healthStatUntested.textContent = String(healthSummaryCounts.untested);
+}
+
+function adjustHealthSummaryCount(prevStatus: HealthStatusKey, nextStatus: HealthStatusKey): void {
+  if (prevStatus === nextStatus) return;
+  healthSummaryCounts[prevStatus] = Math.max(0, healthSummaryCounts[prevStatus] - 1);
+  healthSummaryCounts[nextStatus] = healthSummaryCounts[nextStatus] + 1;
+
+  const statIdMap: Record<HealthStatusKey, string> = {
+    healthy: 'healthStatHealthy',
+    broken: 'healthStatBroken',
+    untested: 'healthStatUntested'
+  };
+  const prevEl = document.getElementById(statIdMap[prevStatus]);
+  const nextEl = document.getElementById(statIdMap[nextStatus]);
+  if (prevEl) prevEl.textContent = String(healthSummaryCounts[prevStatus]);
+  if (nextEl) nextEl.textContent = String(healthSummaryCounts[nextStatus]);
+}
+
+function entryMatchesHealthFilters(entry: BookmarkEntry): boolean {
+  const statusKey = getHealthStatusKey(entry);
+  if (healthFilter !== 'all' && statusKey !== healthFilter) return false;
+  if (healthSearchQuery) {
+    const q = healthSearchQuery.toLowerCase();
+    return (
+      (entry.name || '').toLowerCase().includes(q) ||
+      (entry.url || '').toLowerCase().includes(q)
+    );
+  }
+  return true;
+}
+
+function createHealthRowElement(entry: BookmarkEntry): HTMLDivElement {
+  const row = document.createElement('div');
+  const isChecking = currentlyCheckingIds.has(entry.id);
+  const isBroken = !isChecking && entry.health?.status === 'broken';
+
+  row.className = `health-item-row ${isBroken ? 'is-broken' : ''}`;
+  row.dataset.entryId = entry.id;
+
+  const domain = getDomain(entry.url);
+  const iconSrc = entry.iconUrl || entry.icon || '';
+  const iconHtml = iconSrc
+    ? `<img src="${escapeHtml(iconSrc)}" alt="">`
+    : '<span class="icon-fallback">🌐</span>';
+
+  row.innerHTML = `
+      <div class="health-item-left">
+        <div class="health-item-icon">
+          ${iconHtml}
+        </div>
+        <div class="health-item-info">
+          <div class="health-item-name">${escapeHtml(entry.name)}</div>
+          <div class="health-item-url">${escapeHtml(domain || entry.url)}</div>
+        </div>
+      </div>
+      <div class="health-item-right">
+        ${buildHealthStatusBadgeHtml(entry, isChecking)}
+        <div class="health-actions-cell">
+          <button type="button" class="health-action-btn health-retest-btn" title="Re-test this link">🔄</button>
+          <button type="button" class="health-action-btn health-edit-btn" title="Edit website URL">✏️</button>
+          <button type="button" class="health-action-btn health-visit-btn" title="Open website in new tab">↗️</button>
+          <button type="button" class="health-action-btn btn-delete health-delete-btn" title="Delete bookmark">🗑️</button>
+        </div>
+      </div>
+    `;
+
+  return row;
+}
+
+function bindHealthListDelegation(healthList: HTMLElement): void {
+  if (boundHealthLists.has(healthList)) return;
+  boundHealthLists.add(healthList);
+
+  healthList.addEventListener('click', (e: MouseEvent) => {
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+
+    const row = target.closest('.health-item-row') as HTMLElement | null;
+    const entryId = row?.dataset?.entryId;
+    if (!entryId) return;
+
+    const entry = getLatestStoredEntries().find(item => item.id === entryId);
+    if (!entry) return;
+
+    if (target.closest('.health-retest-btn')) {
+      e.stopPropagation();
+      testSingleBookmarkHealth(entry.id, savedHealthUpdateCallback || undefined);
+      return;
+    }
+
+    if (target.closest('.health-edit-btn')) {
+      e.stopPropagation();
+      closeHealthModal();
+      if (savedHealthEditCallback) savedHealthEditCallback(entry.id);
+      return;
+    }
+
+    if (target.closest('.health-visit-btn')) {
+      e.stopPropagation();
+      const safeUrl = sanitizeHttpUrl(entry.url);
+      if (!safeUrl) {
+        showToast('Blocked unsafe URL scheme (only http:// and https:// are allowed).');
+        return;
+      }
+      window.open(safeUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
+
+    if (target.closest('.health-delete-btn')) {
+      e.stopPropagation();
+      if (confirm(`Delete bookmark "${entry.name}"?`)) {
+        if (savedHealthDeleteCallback) savedHealthDeleteCallback(entry.id);
+        renderHealthModalList(
+          savedHealthEditCallback || undefined,
+          savedHealthDeleteCallback || undefined,
+          savedHealthUpdateCallback || undefined
+        );
+      }
+    }
+  });
+
+  // Delegated image fallback (avoids inline onerror handlers)
+  healthList.addEventListener(
+    'error',
+    (e: Event) => {
+      const target = e.target as HTMLElement | null;
+      if (target && target.tagName === 'IMG' && target.parentElement) {
+        target.parentElement.innerHTML = '<span class="icon-fallback">🌐</span>';
+      }
+    },
+    true
+  );
+}
+
+function patchSingleHealthRow(entry: BookmarkEntry, isChecking: boolean): void {
+  const healthList = document.getElementById('healthList');
+  const healthEmpty = document.getElementById('healthEmpty');
+  if (!healthList) return;
+
+  const existingRow = healthRowMap.get(entry.id);
+  const shouldBeVisible = isChecking ? Boolean(existingRow) : entryMatchesHealthFilters(entry);
+
+  if (!shouldBeVisible) {
+    if (existingRow) {
+      existingRow.remove();
+      healthRowMap.delete(entry.id);
+      if (healthEmpty && healthRowMap.size === 0) {
+        healthEmpty.style.display = 'block';
+      }
+    }
+    return;
+  }
+
+  if (existingRow) {
+    const isBroken = !isChecking && entry.health?.status === 'broken';
+    existingRow.classList.toggle('is-broken', isBroken);
+    const badgeEl = existingRow.querySelector('.health-status-badge');
+    const nextBadgeHtml = buildHealthStatusBadgeHtml(entry, isChecking);
+    if (badgeEl) {
+      badgeEl.outerHTML = nextBadgeHtml;
+    }
+    return;
+  }
+
+  // Newly matches active filter: insert without clearing other rows
+  const row = createHealthRowElement(entry);
+  healthRowMap.set(entry.id, row);
+  healthList.appendChild(row);
+  if (healthEmpty) healthEmpty.style.display = 'none';
+}
+
 export function openHealthModal(
   onEditRequested?: (id: string) => void,
   onDeleteRequested?: (id: string) => void,
@@ -114,7 +324,6 @@ export function openHealthModal(
     });
   }
 
-  updateHealthSummaryCards();
   renderHealthModalList(savedHealthEditCallback || undefined, savedHealthDeleteCallback || undefined, savedHealthUpdateCallback || undefined);
 
   if (healthModalBackdrop) {
@@ -136,42 +345,23 @@ export function closeHealthModal(): void {
 
 export function updateHealthSummaryCards(): void {
   const list = getLatestStoredEntries();
-  const total = list.length;
-  const healthy = list.filter(e => e.health && e.health.status === 'healthy').length;
-  const broken = list.filter(e => e.health && e.health.status === 'broken').length;
-  const untested = list.filter(e => !e.health || e.health.status === 'untested').length;
+  let healthy = 0;
+  let broken = 0;
+  let untested = 0;
 
-  const healthStatTotal = document.getElementById('healthStatTotal');
-  const healthStatHealthy = document.getElementById('healthStatHealthy');
-  const healthStatBroken = document.getElementById('healthStatBroken');
-  const healthStatUntested = document.getElementById('healthStatUntested');
+  for (const e of list) {
+    if (e.health?.status === 'healthy') healthy++;
+    else if (e.health?.status === 'broken') broken++;
+    else untested++;
+  }
 
-  if (healthStatTotal) healthStatTotal.textContent = String(total);
-  if (healthStatHealthy) healthStatHealthy.textContent = String(healthy);
-  if (healthStatBroken) healthStatBroken.textContent = String(broken);
-  if (healthStatUntested) healthStatUntested.textContent = String(untested);
+  healthSummaryCounts = { total: list.length, healthy, broken, untested };
+  writeHealthSummaryNodes();
 }
 
 export function getFilteredHealthEntries() {
   const list = getLatestStoredEntries();
-  let res = [...list];
-
-  if (healthFilter === 'broken') {
-    res = res.filter(e => e.health && e.health.status === 'broken');
-  } else if (healthFilter === 'healthy') {
-    res = res.filter(e => e.health && e.health.status === 'healthy');
-  } else if (healthFilter === 'untested') {
-    res = res.filter(e => !e.health || e.health.status === 'untested');
-  }
-
-  if (healthSearchQuery) {
-    const q = healthSearchQuery.toLowerCase();
-    res = res.filter(
-      e => (e.name || '').toLowerCase().includes(q) || (e.url || '').toLowerCase().includes(q)
-    );
-  }
-
-  return res;
+  return list.filter(entryMatchesHealthFilters);
 }
 
 export function renderHealthModalList(
@@ -183,16 +373,15 @@ export function renderHealthModalList(
   if (typeof onDeleteRequested === 'function') savedHealthDeleteCallback = onDeleteRequested;
   if (typeof onUpdate === 'function') savedHealthUpdateCallback = onUpdate;
 
-  const effectiveOnEdit = onEditRequested || savedHealthEditCallback;
-  const effectiveOnDelete = onDeleteRequested || savedHealthDeleteCallback;
-  const effectiveOnUpdate = onUpdate || savedHealthUpdateCallback;
-
   const healthList = document.getElementById('healthList');
   const healthEmpty = document.getElementById('healthEmpty');
   if (!healthList) return;
 
+  bindHealthListDelegation(healthList);
+
   const filtered = getFilteredHealthEntries();
   updateHealthSummaryCards();
+  healthRowMap.clear();
 
   if (filtered.length === 0) {
     healthList.innerHTML = '';
@@ -203,99 +392,13 @@ export function renderHealthModalList(
   if (healthEmpty) healthEmpty.style.display = 'none';
   healthList.innerHTML = '';
 
-  filtered.forEach(entry => {
-    const row = document.createElement('div');
-    const isChecking = currentlyCheckingIds.has(entry.id);
-    const isBroken = !isChecking && entry.health && entry.health.status === 'broken';
-    const isHealthy = !isChecking && entry.health && entry.health.status === 'healthy';
-
-    row.className = `health-item-row ${isBroken ? 'is-broken' : ''}`;
-
-    let statusBadgeHtml = '<span class="health-status-badge untested">⚪ Untested</span>';
-    if (isChecking) {
-      statusBadgeHtml = '<span class="health-status-badge checking">⚡ Testing…</span>';
-    } else if (isHealthy) {
-      statusBadgeHtml = `<span class="health-status-badge healthy" title="Tested ${
-        entry.health?.lastChecked ? timeAgo(entry.health.lastChecked) : ''
-      }">🟢 Healthy</span>`;
-    } else if (isBroken) {
-      statusBadgeHtml = `<span class="health-status-badge broken" title="${escapeHtml(
-        entry.health?.error || 'Dead link'
-      )}">⚠️ ${escapeHtml(entry.health?.error || 'Broken')}</span>`;
-    }
-
-    const domain = getDomain(entry.url);
-    const iconSrc = entry.iconUrl || entry.icon || '';
-    const iconHtml = iconSrc
-      ? `<img src="${escapeHtml(
-          iconSrc
-        )}" alt="" onerror="this.parentElement.innerHTML='<span class=\\'icon-fallback\\'>🌐</span>'">`
-      : '<span class="icon-fallback">🌐</span>';
-
-    row.innerHTML = `
-      <div class="health-item-left">
-        <div class="health-item-icon">
-          ${iconHtml}
-        </div>
-        <div class="health-item-info">
-          <div class="health-item-name">${escapeHtml(entry.name)}</div>
-          <div class="health-item-url">${escapeHtml(domain || entry.url)}</div>
-        </div>
-      </div>
-      <div class="health-item-right">
-        ${statusBadgeHtml}
-        <div class="health-actions-cell">
-          <button type="button" class="health-action-btn health-retest-btn" title="Re-test this link">🔄</button>
-          <button type="button" class="health-action-btn health-edit-btn" title="Edit website URL">✏️</button>
-          <button type="button" class="health-action-btn health-visit-btn" title="Open website in new tab">↗️</button>
-          <button type="button" class="health-action-btn btn-delete health-delete-btn" title="Delete bookmark">🗑️</button>
-        </div>
-      </div>
-    `;
-
-    const retestBtn = row.querySelector('.health-retest-btn');
-    if (retestBtn) {
-      retestBtn.addEventListener('click', e => {
-        e.stopPropagation();
-        testSingleBookmarkHealth(entry.id, effectiveOnUpdate || undefined);
-      });
-    }
-
-    const editBtn = row.querySelector('.health-edit-btn');
-    if (editBtn) {
-      editBtn.addEventListener('click', e => {
-        e.stopPropagation();
-        closeHealthModal();
-        if (effectiveOnEdit) effectiveOnEdit(entry.id);
-      });
-    }
-
-    const visitBtn = row.querySelector('.health-visit-btn');
-    if (visitBtn) {
-      visitBtn.addEventListener('click', e => {
-        e.stopPropagation();
-        const safeUrl = sanitizeHttpUrl(entry.url);
-        if (!safeUrl) {
-          showToast('Blocked unsafe URL scheme (only http:// and https:// are allowed).');
-          return;
-        }
-        window.open(safeUrl, '_blank', 'noopener,noreferrer');
-      });
-    }
-
-    const deleteBtn = row.querySelector('.health-delete-btn');
-    if (deleteBtn) {
-      deleteBtn.addEventListener('click', e => {
-        e.stopPropagation();
-        if (confirm(`Delete bookmark "${entry.name}"?`)) {
-          if (effectiveOnDelete) effectiveOnDelete(entry.id);
-          renderHealthModalList(effectiveOnEdit || undefined, effectiveOnDelete || undefined, effectiveOnUpdate || undefined);
-        }
-      });
-    }
-
-    healthList.appendChild(row);
-  });
+  const frag = document.createDocumentFragment();
+  for (const entry of filtered) {
+    const row = createHealthRowElement(entry);
+    healthRowMap.set(entry.id, row);
+    frag.appendChild(row);
+  }
+  healthList.appendChild(frag);
 }
 
 export async function testSingleBookmarkHealth(entryId: string, onUpdate?: () => void): Promise<void> {
@@ -303,16 +406,20 @@ export async function testSingleBookmarkHealth(entryId: string, onUpdate?: () =>
   const entry = diskList.find(e => e.id === entryId);
   if (!entry) return;
 
+  const prevStatus = getHealthStatusKey(entry);
   currentlyCheckingIds.add(entryId);
-  renderHealthModalList();
+  patchSingleHealthRow(entry, true);
 
   const result = await checkUrlHealth(entry.url);
   entry.health = result;
   (entry as any).dateModified = new Date().toISOString();
 
   currentlyCheckingIds.delete(entryId);
+  const nextStatus = getHealthStatusKey(entry);
+  adjustHealthSummaryCount(prevStatus, nextStatus);
+  patchSingleHealthRow(entry, false);
   saveEntry(entry);
-  renderHealthModalList(savedHealthEditCallback || undefined, savedHealthDeleteCallback || undefined, onUpdate || savedHealthUpdateCallback || undefined);
+
   const cb = onUpdate || savedHealthUpdateCallback;
   if (cb) cb();
   showToast(`"${entry.name}": ${result.status === 'healthy' ? '🟢 Healthy' : '⚠️ ' + result.error}`);
@@ -362,8 +469,9 @@ export async function startHealthScan(onlyBroken = false, onUpdate?: () => void)
       if (!item) break;
 
       const domain = getDomain(item.url);
+      const prevStatus = getHealthStatusKey(item);
       currentlyCheckingIds.add(item.id);
-      renderHealthModalList();
+      patchSingleHealthRow(item, true);
 
       let healthRes: BookmarkHealth;
       if (domain && circuitBreaker.isTripped(domain)) {
@@ -388,14 +496,16 @@ export async function startHealthScan(onlyBroken = false, onUpdate?: () => void)
       currentlyCheckingIds.delete(item.id);
       completed++;
 
+      const nextStatus = getHealthStatusKey(item);
+      adjustHealthSummaryCount(prevStatus, nextStatus);
+      patchSingleHealthRow(item, false);
+
       const pct = Math.round((completed / total) * 100);
       if (healthProgressFill) healthProgressFill.style.width = `${pct}%`;
       if (healthProgressPercent) healthProgressPercent.textContent = `${pct}%`;
       if (healthProgressStatusText) {
         healthProgressStatusText.textContent = `Testing (${completed}/${total}): ${item.name}…`;
       }
-
-      renderHealthModalList();
     }
   }
 

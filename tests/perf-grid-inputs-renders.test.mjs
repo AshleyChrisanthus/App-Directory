@@ -7,6 +7,7 @@ import path from 'node:path';
 
 const rootDir = path.resolve(import.meta.dirname, '..');
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'appdir-b3-'));
+globalThis.BroadcastChannel = undefined;
 
 function makeMockStorage() {
   const map = new Map();

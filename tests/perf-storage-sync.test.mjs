@@ -9,6 +9,7 @@ import 'fake-indexeddb/auto';
 
 const rootDir = path.resolve(import.meta.dirname, '..');
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'appdir-b2-'));
+globalThis.BroadcastChannel = undefined;
 
 async function bundleModule(entryRel, outName) {
   const outfile = path.join(tmpDir, outName);

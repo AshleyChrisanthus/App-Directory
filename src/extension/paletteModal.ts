@@ -372,8 +372,23 @@ function renderPaletteModal(
   const updateErrorEl = shadow.getElementById('ad-palette-update-error');
   const updateSubmitBtn = shadow.getElementById('ad-palette-update-submit') as HTMLButtonElement | null;
 
+  let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const flushSearchDebounce = (): void => {
+    if (searchDebounceTimer !== null) {
+      clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = null;
+      searchSelectedIndex = 0;
+      renderResults(searchInput?.value || '');
+    }
+  };
+
   // Close logic
   const closePalette = (): void => {
+    if (searchDebounceTimer !== null) {
+      clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = null;
+    }
     if (closeTimer) {
       clearTimeout(closeTimer);
       closeTimer = null;
@@ -774,18 +789,190 @@ function renderPaletteModal(
     });
   }
 
-  // Update selection highlight in Search Results
+  const EXT_PALETTE_BATCH = 50;
+  let renderedBookmarkCount = 0;
+  let renderedRowEls: HTMLElement[] = [];
+  let activeRowEl: HTMLElement | null = null;
+  let showMoreRowEl: HTMLElement | null = null;
+
+  const getNavigableCount = (): number =>
+    renderedBookmarkCount + (renderedBookmarkCount < filteredBookmarks.length ? 1 : 0);
+
+  const updateCounterLabel = (): void => {
+    if (!counterEl) return;
+    const total = filteredBookmarks.length;
+    if (renderedBookmarkCount < total) {
+      counterEl.textContent = `Showing ${renderedBookmarkCount} of ${total} sites`;
+    } else {
+      counterEl.textContent = `${total} site${total !== 1 ? 's' : ''}`;
+    }
+  };
+
+  // Update selection highlight in Search Results in O(1)
   const updateSearchSelection = (): void => {
+    const nextEl = renderedRowEls[searchSelectedIndex] || null;
+    if (activeRowEl && activeRowEl !== nextEl) {
+      activeRowEl.classList.remove('is-selected');
+    }
+    if (nextEl) {
+      nextEl.classList.add('is-selected');
+      if (typeof nextEl.scrollIntoView === 'function') {
+        nextEl.scrollIntoView({ block: 'nearest' });
+      }
+    }
+    activeRowEl = nextEl;
+  };
+
+  const buildExtRow = (entry: CachedBookmark, idx: number): HTMLElement => {
+    const entryFolders = getEntryFolderIds(entry)
+      .map((fid) => folderMap.get(fid))
+      .filter((f): f is CachedFolder => Boolean(f));
+    const domain = getDomain(entry.url);
+    const iconSrc = entry.iconUrl || entry.icon || '';
+    const isImg = iconSrc.startsWith('http') || iconSrc.startsWith('data:');
+
+    const folderBadgesHtml =
+      entryFolders
+        .slice(0, 2)
+        .map((folder) => {
+          const safeColor = sanitizeHexColor(folder.color, '');
+          const styleAttr = safeColor ? ` style="background:${safeColor}1c; color:${safeColor}; border-color:${safeColor}40;"` : '';
+          return `<span class="ad-palette-folder-badge"${styleAttr}>${escapeHtml(folder.icon || '📁')} ${escapeHtml(folder.name)}</span>`;
+        })
+        .join('') +
+      (entryFolders.length > 2
+        ? `<span class="ad-palette-folder-badge">+${entryFolders.length - 2}</span>`
+        : '');
+
+    const row = document.createElement('div');
+    row.className = `ad-palette-item${idx === searchSelectedIndex ? ' is-selected' : ''}`;
+    row.setAttribute('data-index', String(idx));
+
+    row.innerHTML = `
+      <div class="ad-palette-item-icon">
+        ${isImg ? `<img src="${escapeHtml(iconSrc)}" alt="">` : escapeHtml(iconSrc || '📁')}
+      </div>
+      <div class="ad-palette-item-info">
+        <div class="ad-palette-item-title-row">
+          <span class="ad-palette-item-title">${escapeHtml(entry.name || 'Untitled')}</span>
+          ${entry.isFavorite ? `<span class="ad-palette-fav-star" title="Favorite">★</span>` : ''}
+        </div>
+        <div class="ad-palette-item-subtitle">${escapeHtml(domain)}${entry.description ? ` &bull; ${escapeHtml(entry.description)}` : ''}</div>
+      </div>
+      <div class="ad-palette-item-badges">
+        ${entry.hiddenFromMain ? `<span class="ad-palette-hidden-badge" title="Hidden from Main view">🙈</span>` : ''}
+        ${folderBadgesHtml}
+        ${Array.isArray(entry.categories) && entry.categories[0] ? `<span class="ad-palette-tag">${escapeHtml(entry.categories[0])}</span>` : ''}
+      </div>
+      <div class="ad-palette-quick-actions">
+        <button type="button" class="ad-palette-quick-btn" data-mode="current" title="Open in Current Tab (Enter)">📄</button>
+        <button type="button" class="ad-palette-quick-btn" data-mode="new-tab" title="Open in New Tab (Ctrl+Enter)">↗️</button>
+        <button type="button" class="ad-palette-quick-btn" data-mode="background-tab" title="Open in Background Tab (Shift+Enter)">⧉</button>
+      </div>
+    `;
+    return row;
+  };
+
+  const buildExtShowMoreRow = (idx: number, remaining: number): HTMLElement => {
+    const nextBatch = Math.min(EXT_PALETTE_BATCH, remaining);
+    const row = document.createElement('div');
+    row.className = 'ad-palette-item ad-palette-show-more';
+    row.setAttribute('data-index', String(idx));
+    row.setAttribute('data-action', 'show-more');
+    row.innerHTML = `<div class="ad-palette-item-title">Show more (${nextBatch} of ${remaining} remaining)</div>`;
+    return row;
+  };
+
+  const appendNextExtBatch = (): void => {
     if (!resultsContainer) return;
-    const items = resultsContainer.querySelectorAll('.ad-palette-item');
-    items.forEach((item, idx) => {
-      const isSelected = idx === searchSelectedIndex;
-      item.classList.toggle('is-selected', isSelected);
-      if (isSelected) {
-        item.scrollIntoView({ block: 'nearest' });
+    const start = renderedBookmarkCount;
+    const total = filteredBookmarks.length;
+    if (start >= total) return;
+
+    if (showMoreRowEl) {
+      showMoreRowEl.remove();
+      showMoreRowEl = null;
+      renderedRowEls.pop();
+    }
+
+    const end = Math.min(total, start + EXT_PALETTE_BATCH);
+    const frag = document.createDocumentFragment();
+    for (let i = start; i < end; i++) {
+      const row = buildExtRow(filteredBookmarks[i], i);
+      renderedRowEls.push(row);
+      frag.appendChild(row);
+    }
+    renderedBookmarkCount = end;
+
+    if (renderedBookmarkCount < total) {
+      showMoreRowEl = buildExtShowMoreRow(renderedBookmarkCount, total - renderedBookmarkCount);
+      renderedRowEls.push(showMoreRowEl);
+      frag.appendChild(showMoreRowEl);
+    }
+
+    resultsContainer.appendChild(frag);
+    searchSelectedIndex = start;
+    updateCounterLabel();
+    updateSearchSelection();
+  };
+
+  // Single delegated listeners on #ad-palette-results
+  if (resultsContainer) {
+    resultsContainer.addEventListener('click', (e: MouseEvent) => {
+      if (!e.isTrusted) return;
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+
+      const quickBtn = target.closest('.ad-palette-quick-btn') as HTMLElement | null;
+      const row = target.closest('.ad-palette-item') as HTMLElement | null;
+      if (!row) return;
+
+      if (row.getAttribute('data-action') === 'show-more') {
+        e.stopPropagation();
+        appendNextExtBatch();
+        return;
+      }
+
+      const idxStr = row.getAttribute('data-index');
+      if (idxStr === null) return;
+      const idx = Number.parseInt(idxStr, 10);
+      const entry = filteredBookmarks[idx];
+      if (!entry) return;
+
+      if (quickBtn) {
+        e.stopPropagation();
+        const mode = quickBtn.getAttribute('data-mode') as OpenBookmarkMode;
+        executeAction(entry, mode);
+        return;
+      }
+
+      selectBookmarkForAction(entry);
+    });
+
+    resultsContainer.addEventListener('mouseover', (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      const row = target ? (target.closest('.ad-palette-item') as HTMLElement | null) : null;
+      if (!row) return;
+      const idxStr = row.getAttribute('data-index');
+      if (idxStr === null) return;
+      const idx = Number.parseInt(idxStr, 10);
+      if (!Number.isNaN(idx) && idx !== searchSelectedIndex) {
+        searchSelectedIndex = idx;
+        updateSearchSelection();
       }
     });
-  };
+
+    resultsContainer.addEventListener(
+      'error',
+      (e: Event) => {
+        const target = e.target as HTMLElement | null;
+        if (target && target.tagName === 'IMG' && target.parentElement) {
+          target.parentElement.textContent = '🌐';
+        }
+      },
+      true
+    );
+  }
 
   // Render Search Results
   const renderResults = (query: string): void => {
@@ -800,25 +987,32 @@ function renderPaletteModal(
       filteredBookmarks = searchableBookmarks;
     } else {
       filteredBookmarks = searchableBookmarks.filter((entry) => {
-        const nameMatch = (entry.name || '').toLowerCase().includes(q);
-        const urlMatch = (entry.url || '').toLowerCase().includes(q);
-        const descMatch = (entry.description || '').toLowerCase().includes(q);
-        const catMatch = (entry.categories || []).some((c) => c.toLowerCase().includes(q));
-        const folderMatch = getEntryFolderIds(entry).some((fid) => {
+        if (
+          (entry.name || '').toLowerCase().includes(q) ||
+          (entry.url || '').toLowerCase().includes(q) ||
+          (entry.description || '').toLowerCase().includes(q) ||
+          (entry.categories || []).some((c) => c.toLowerCase().includes(q))
+        ) {
+          return true;
+        }
+        for (const fid of getEntryFolderIds(entry)) {
           const folder = folderMap.get(fid);
-          return folder ? folder.name.toLowerCase().includes(q) : false;
-        });
-        return nameMatch || urlMatch || descMatch || catMatch || folderMatch;
+          if (folder && folder.name.toLowerCase().includes(q)) {
+            return true;
+          }
+        }
+        return false;
       });
     }
 
-    if (counterEl) {
-      counterEl.textContent = `${filteredBookmarks.length} site${filteredBookmarks.length !== 1 ? 's' : ''}`;
-    }
-
+    renderedBookmarkCount = 0;
+    renderedRowEls = [];
+    activeRowEl = null;
+    showMoreRowEl = null;
     resultsContainer.innerHTML = '';
 
     if (filteredBookmarks.length === 0) {
+      updateCounterLabel();
       resultsContainer.innerHTML = `
         <div class="ad-palette-empty">
           <div class="ad-palette-empty-icon">🔍</div>
@@ -828,96 +1022,33 @@ function renderPaletteModal(
       return;
     }
 
+    const frag = document.createDocumentFragment();
     if (!q) {
       const secHeader = document.createElement('div');
       secHeader.className = 'ad-palette-section-title';
       secHeader.textContent = '★ Frequently Visited & Starred';
-      resultsContainer.appendChild(secHeader);
+      frag.appendChild(secHeader);
     }
 
-    filteredBookmarks.forEach((entry, idx) => {
-      const entryFolders = getEntryFolderIds(entry)
-        .map((fid) => folderMap.get(fid))
-        .filter((f): f is CachedFolder => Boolean(f));
-      const domain = getDomain(entry.url);
-      const iconSrc = entry.iconUrl || entry.icon || '';
-      const isImg = iconSrc.startsWith('http') || iconSrc.startsWith('data:');
+    const initialEnd = Math.min(filteredBookmarks.length, EXT_PALETTE_BATCH);
+    for (let i = 0; i < initialEnd; i++) {
+      const row = buildExtRow(filteredBookmarks[i], i);
+      renderedRowEls.push(row);
+      frag.appendChild(row);
+    }
+    renderedBookmarkCount = initialEnd;
 
-      const folderBadgesHtml =
-        entryFolders
-          .slice(0, 2)
-          .map((folder) => {
-            const safeColor = sanitizeHexColor(folder.color, '');
-            const styleAttr = safeColor ? ` style="background:${safeColor}1c; color:${safeColor}; border-color:${safeColor}40;"` : '';
-            return `<span class="ad-palette-folder-badge"${styleAttr}>${escapeHtml(folder.icon || '📁')} ${escapeHtml(folder.name)}</span>`;
-          })
-          .join('') +
-        (entryFolders.length > 2
-          ? `<span class="ad-palette-folder-badge">+${entryFolders.length - 2}</span>`
-          : '');
+    if (renderedBookmarkCount < filteredBookmarks.length) {
+      showMoreRowEl = buildExtShowMoreRow(renderedBookmarkCount, filteredBookmarks.length - renderedBookmarkCount);
+      renderedRowEls.push(showMoreRowEl);
+      frag.appendChild(showMoreRowEl);
+    }
 
-      const row = document.createElement('div');
-      row.className = `ad-palette-item ${idx === searchSelectedIndex ? 'is-selected' : ''}`;
-      row.setAttribute('data-index', String(idx));
+    resultsContainer.appendChild(frag);
+    updateCounterLabel();
 
-      row.innerHTML = `
-        <div class="ad-palette-item-icon">
-          ${isImg ? `<img src="${escapeHtml(iconSrc)}" alt="">` : escapeHtml(iconSrc || '📁')}
-        </div>
-        <div class="ad-palette-item-info">
-          <div class="ad-palette-item-title-row">
-            <span class="ad-palette-item-title">${escapeHtml(entry.name || 'Untitled')}</span>
-            ${entry.isFavorite ? `<span class="ad-palette-fav-star" title="Favorite">★</span>` : ''}
-          </div>
-          <div class="ad-palette-item-subtitle">${escapeHtml(domain)}${entry.description ? ` &bull; ${escapeHtml(entry.description)}` : ''}</div>
-        </div>
-        <div class="ad-palette-item-badges">
-          ${entry.hiddenFromMain ? `<span class="ad-palette-hidden-badge" title="Hidden from Main view">🙈</span>` : ''}
-          ${folderBadgesHtml}
-          ${Array.isArray(entry.categories) && entry.categories[0] ? `<span class="ad-palette-tag">${escapeHtml(entry.categories[0])}</span>` : ''}
-        </div>
-        <div class="ad-palette-quick-actions">
-          <button type="button" class="ad-palette-quick-btn" data-mode="current" title="Open in Current Tab (Enter)">📄</button>
-          <button type="button" class="ad-palette-quick-btn" data-mode="new-tab" title="Open in New Tab (Ctrl+Enter)">↗️</button>
-          <button type="button" class="ad-palette-quick-btn" data-mode="background-tab" title="Open in Background Tab (Shift+Enter)">⧉</button>
-        </div>
-      `;
-
-      const rowIconImg = row.querySelector<HTMLImageElement>('.ad-palette-item-icon img');
-      if (rowIconImg) {
-        rowIconImg.addEventListener('error', () => {
-          if (rowIconImg.parentElement) {
-            rowIconImg.parentElement.textContent = '🌐';
-          }
-        }, { once: true });
-      }
-
-      // Quick action button clicks
-      row.querySelectorAll('.ad-palette-quick-btn').forEach((btn) => {
-        btn.addEventListener('click', (e) => {
-          if (!e.isTrusted) return;
-          e.stopPropagation();
-          const mode = btn.getAttribute('data-mode') as OpenBookmarkMode;
-          executeAction(entry, mode);
-        });
-      });
-
-      // Hover to highlight
-      row.addEventListener('mouseenter', () => {
-        searchSelectedIndex = idx;
-        updateSearchSelection();
-      });
-
-      // Clicking row opens Action Chooser
-      row.addEventListener('click', (e) => {
-        if (!e.isTrusted) return;
-        selectBookmarkForAction(entry);
-      });
-
-      resultsContainer.appendChild(row);
-    });
-
-    if (searchSelectedIndex >= filteredBookmarks.length) {
+    const navCount = getNavigableCount();
+    if (searchSelectedIndex >= navCount) {
       searchSelectedIndex = 0;
     }
     updateSearchSelection();
@@ -926,11 +1057,17 @@ function renderPaletteModal(
   // Initial render
   renderResults('');
 
-  // Search input events
+  // Search input events (60ms debounce)
   if (searchInput) {
     searchInput.addEventListener('input', () => {
-      searchSelectedIndex = 0;
-      renderResults(searchInput.value);
+      if (searchDebounceTimer !== null) {
+        clearTimeout(searchDebounceTimer);
+      }
+      searchDebounceTimer = setTimeout(() => {
+        searchDebounceTimer = null;
+        searchSelectedIndex = 0;
+        renderResults(searchInput.value);
+      }, 60);
     });
   }
 
@@ -938,6 +1075,10 @@ function renderPaletteModal(
   if (hiddenToggleBtn) {
     hiddenToggleBtn.addEventListener('click', (e: MouseEvent) => {
       if (!e.isTrusted) return;
+      if (searchDebounceTimer !== null) {
+        clearTimeout(searchDebounceTimer);
+        searchDebounceTimer = null;
+      }
       includeHidden = !includeHidden;
       hiddenToggleBtn.classList.toggle('active', includeHidden);
       hiddenToggleBtn.setAttribute('aria-pressed', String(includeHidden));
@@ -1064,8 +1205,10 @@ function renderPaletteModal(
       if (e.key === 'ArrowDown') {
         e.preventDefault();
         e.stopPropagation();
-        if (filteredBookmarks.length > 0) {
-          searchSelectedIndex = (searchSelectedIndex + 1) % filteredBookmarks.length;
+        flushSearchDebounce();
+        const navCount = getNavigableCount();
+        if (navCount > 0) {
+          searchSelectedIndex = (searchSelectedIndex + 1) % navCount;
           updateSearchSelection();
         }
         return;
@@ -1074,9 +1217,10 @@ function renderPaletteModal(
       if (e.key === 'ArrowUp') {
         e.preventDefault();
         e.stopPropagation();
-        if (filteredBookmarks.length > 0) {
-          searchSelectedIndex =
-            (searchSelectedIndex - 1 + filteredBookmarks.length) % filteredBookmarks.length;
+        flushSearchDebounce();
+        const navCount = getNavigableCount();
+        if (navCount > 0) {
+          searchSelectedIndex = (searchSelectedIndex - 1 + navCount) % navCount;
           updateSearchSelection();
         }
         return;
@@ -1085,6 +1229,11 @@ function renderPaletteModal(
       if (e.key === 'Enter') {
         e.preventDefault();
         e.stopPropagation();
+        flushSearchDebounce();
+        if (searchSelectedIndex === renderedBookmarkCount && renderedBookmarkCount < filteredBookmarks.length) {
+          appendNextExtBatch();
+          return;
+        }
         const selected = filteredBookmarks[searchSelectedIndex];
         if (!selected) return;
 

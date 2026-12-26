@@ -5193,6 +5193,14 @@ select:focus {
   opacity: 1;
 }
 
+.palette-item.palette-show-more {
+  justify-content: center;
+  color: var(--accent);
+  font-weight: 500;
+  border-top: 1px solid var(--border-light);
+  margin-top: 4px;
+}
+
 .palette-empty {
   padding: 32px 16px;
   text-align: center;

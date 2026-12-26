@@ -1,8 +1,8 @@
 import type { BookmarkEntry, Folder } from '../../types';
 import { PIN_FAVORITES_KEY } from '../../core/constants';
 import { state } from '../../core/state';
-import { getDomain, escapeHtml, showToast } from '../../utils/dom';
-import { getEntryFolderIds, entryBelongsToCollection } from '../../utils/collections';
+import { getDomain, escapeHtml, showToast, debounce, type DebouncedFunction } from '../../utils/dom';
+import { getEntryFolderIds } from '../../utils/collections';
 
 export interface CommandPaletteCallbacks {
   openAddModal: () => void;
@@ -35,10 +35,225 @@ export interface PaletteItem {
   run: () => void;
 }
 
+const PALETTE_BOOKMARK_BATCH = 50;
+
+interface PaletteFolderIndex {
+  folderMap: Map<string, Folder>;
+  folderCounts: Map<string, number>;
+  visibleMainCount: number;
+  favoritesCount: number;
+  unorganizedCount: number;
+  brokenCount: number;
+}
+
 let isCommandPaletteOpen = false;
 let paletteSelectedIndex = 0;
 let paletteFlatItems: PaletteItem[] = [];
+let paletteRowElements: HTMLElement[] = [];
+let paletteSelectedRowEl: HTMLElement | null = null;
 let paletteIncludeHidden = false;
+let paletteMatchedBookmarks: PaletteItem[] = [];
+let paletteRenderedBookmarkCount = 0;
+let paletteBookmarkSectionEl: HTMLElement | null = null;
+let paletteShowMoreRowEl: HTMLElement | null = null;
+let paletteNonBookmarkCount = 0;
+let paletteIsCappedQuery = false;
+let paletteRenderDebounced: DebouncedFunction<(q: string) => void> | null = null;
+const boundPaletteResults = new WeakSet<HTMLElement>();
+
+function buildPaletteFolderIndex(): PaletteFolderIndex {
+  const folderMap = new Map<string, Folder>();
+  for (const f of state.folders) {
+    folderMap.set(f.id, f);
+  }
+
+  const folderCounts = new Map<string, number>();
+  let visibleMainCount = 0;
+  let favoritesCount = 0;
+  let unorganizedCount = 0;
+  let brokenCount = 0;
+
+  for (const entry of state.entries) {
+    if (!entry.hiddenFromMain) visibleMainCount++;
+    if (entry.isFavorite) favoritesCount++;
+    if (entry.health && entry.health.status === 'broken') brokenCount++;
+    const fids = getEntryFolderIds(entry);
+    if (fids.length === 0) {
+      unorganizedCount++;
+    } else {
+      for (const fid of fids) {
+        folderCounts.set(fid, (folderCounts.get(fid) || 0) + 1);
+      }
+    }
+  }
+
+  return {
+    folderMap,
+    folderCounts,
+    visibleMainCount,
+    favoritesCount,
+    unorganizedCount,
+    brokenCount
+  };
+}
+
+function updatePaletteMatchCountLabel(): void {
+  const paletteMatchCount = document.getElementById('paletteMatchCount');
+  if (!paletteMatchCount) return;
+
+  const totalBookmarks = paletteMatchedBookmarks.length;
+  const totalAll = paletteNonBookmarkCount + totalBookmarks;
+  if (paletteIsCappedQuery && paletteRenderedBookmarkCount < totalBookmarks) {
+    paletteMatchCount.textContent = `Showing ${paletteRenderedBookmarkCount} of ${totalBookmarks} sites (${totalAll} items)`;
+  } else {
+    paletteMatchCount.textContent = `${totalAll} item${totalAll !== 1 ? 's' : ''}`;
+  }
+}
+
+function createPaletteRowElement(item: PaletteItem, itemIdx: number): HTMLElement {
+  const row = document.createElement('div');
+  row.className = `palette-item${itemIdx === paletteSelectedIndex ? ' is-selected' : ''}`;
+  row.setAttribute('data-index', String(itemIdx));
+
+  const iconHtml = item.iconUrl
+    ? `<div class="palette-item-icon"><img src="${escapeHtml(item.iconUrl)}" alt=""></div>`
+    : `<div class="palette-item-icon" ${item.color ? `style="border-color: ${escapeHtml(item.color)};"` : ''}>${escapeHtml(
+        item.icon || '⚡'
+      )}</div>`;
+
+  const badgeHtml = item.badge
+    ? `<span class="palette-item-badge" ${item.color ? `style="background: ${escapeHtml(item.color)}18; color: ${escapeHtml(item.color)};"` : ''}>${escapeHtml(
+        item.badge
+      )}</span>`
+    : '';
+
+  row.innerHTML = `
+        ${iconHtml}
+        <div class="palette-item-info">
+          <div class="palette-item-title">${escapeHtml(item.title)}</div>
+          <div class="palette-item-subtitle">${escapeHtml(item.subtitle)}</div>
+        </div>
+        ${badgeHtml}
+      `;
+  return row;
+}
+
+function buildShowMoreRow(itemIdx: number, remaining: number): HTMLElement {
+  const nextCount = Math.min(PALETTE_BOOKMARK_BATCH, remaining);
+  const row = document.createElement('div');
+  row.className = 'palette-item palette-show-more';
+  row.setAttribute('data-index', String(itemIdx));
+  row.setAttribute('data-action', 'show-more');
+  row.innerHTML = `
+    <div class="palette-item-info" style="text-align:center;">
+      <div class="palette-item-title">Show more (${nextCount} of ${remaining} remaining)</div>
+    </div>
+  `;
+  return row;
+}
+
+function appendNextPaletteBookmarkBatch(): void {
+  if (!paletteBookmarkSectionEl) return;
+  const start = paletteRenderedBookmarkCount;
+  const total = paletteMatchedBookmarks.length;
+  if (start >= total) return;
+
+  const end = Math.min(total, start + PALETTE_BOOKMARK_BATCH);
+
+  // Remove existing Show more row before appending
+  if (paletteShowMoreRowEl) {
+    paletteShowMoreRowEl.remove();
+    paletteShowMoreRowEl = null;
+    const lastItem = paletteFlatItems[paletteFlatItems.length - 1];
+    if (lastItem && lastItem.id === '__show_more__') {
+      paletteFlatItems.pop();
+      paletteRowElements.pop();
+    }
+  }
+
+  const firstNewIdx = paletteFlatItems.length;
+  const frag = document.createDocumentFragment();
+  for (let i = start; i < end; i++) {
+    const item = paletteMatchedBookmarks[i];
+    const itemIdx = paletteFlatItems.length;
+    paletteFlatItems.push(item);
+    const row = createPaletteRowElement(item, itemIdx);
+    paletteRowElements.push(row);
+    frag.appendChild(row);
+  }
+  paletteRenderedBookmarkCount = end;
+
+  if (paletteRenderedBookmarkCount < total) {
+    const showMoreIdx = paletteFlatItems.length;
+    const remaining = total - paletteRenderedBookmarkCount;
+    const showMoreItem: PaletteItem = {
+      id: '__show_more__',
+      type: 'action',
+      title: `Show more`,
+      subtitle: `${remaining} remaining`,
+      run: () => appendNextPaletteBookmarkBatch()
+    };
+    paletteFlatItems.push(showMoreItem);
+    paletteShowMoreRowEl = buildShowMoreRow(showMoreIdx, remaining);
+    paletteRowElements.push(paletteShowMoreRowEl);
+    frag.appendChild(paletteShowMoreRowEl);
+  }
+
+  paletteBookmarkSectionEl.appendChild(frag);
+  paletteSelectedIndex = firstNewIdx;
+  updatePaletteMatchCountLabel();
+  updatePaletteSelection();
+}
+
+function bindPaletteResultsDelegation(container: HTMLElement): void {
+  if (boundPaletteResults.has(container)) return;
+  boundPaletteResults.add(container);
+
+  container.addEventListener('click', (e: MouseEvent) => {
+    const target = e.target as HTMLElement | null;
+    const row = target ? (target.closest('.palette-item') as HTMLElement | null) : null;
+    if (!row) return;
+    const idxStr = row.getAttribute('data-index');
+    if (idxStr === null) return;
+    const idx = Number.parseInt(idxStr, 10);
+    const item = paletteFlatItems[idx];
+    if (!item) return;
+
+    if (item.id === '__show_more__') {
+      e.stopPropagation();
+      appendNextPaletteBookmarkBatch();
+      return;
+    }
+
+    closeCommandPalette();
+    item.run();
+  });
+
+  container.addEventListener('mouseover', (e: MouseEvent) => {
+    const target = e.target as HTMLElement | null;
+    const row = target ? (target.closest('.palette-item') as HTMLElement | null) : null;
+    if (!row) return;
+    const idxStr = row.getAttribute('data-index');
+    if (idxStr === null) return;
+    const idx = Number.parseInt(idxStr, 10);
+    if (!Number.isNaN(idx) && idx !== paletteSelectedIndex) {
+      paletteSelectedIndex = idx;
+      updatePaletteSelection();
+    }
+  });
+
+  // Delegated image fallback (avoids inline onerror handlers)
+  container.addEventListener(
+    'error',
+    (e: Event) => {
+      const target = e.target as HTMLElement | null;
+      if (target && target.tagName === 'IMG' && target.parentElement) {
+        target.parentElement.textContent = '🌐';
+      }
+    },
+    true
+  );
+}
 
 function updatePaletteHiddenToggleUI(): void {
   const btn = document.getElementById('commandPaletteHiddenToggle');
@@ -72,6 +287,9 @@ export function openCommandPalette(callbacks: CommandPaletteCallbacks): void {
 }
 
 export function closeCommandPalette(): void {
+  if (paletteRenderDebounced) {
+    paletteRenderDebounced.cancel();
+  }
   const commandPaletteBackdrop = document.getElementById('commandPaletteBackdrop');
   if (!commandPaletteBackdrop) return;
   isCommandPaletteOpen = false;
@@ -87,16 +305,17 @@ export function toggleCommandPalette(callbacks: CommandPaletteCallbacks): void {
 }
 
 export function updatePaletteSelection(): void {
-  const commandPaletteResults = document.getElementById('commandPaletteResults');
-  if (!commandPaletteResults) return;
-  const items = commandPaletteResults.querySelectorAll('.palette-item');
-  items.forEach((el, idx) => {
-    const isSelected = idx === paletteSelectedIndex;
-    el.classList.toggle('is-selected', isSelected);
-    if (isSelected) {
-      el.scrollIntoView({ block: 'nearest' });
+  const nextEl = paletteRowElements[paletteSelectedIndex] || null;
+  if (paletteSelectedRowEl && paletteSelectedRowEl !== nextEl) {
+    paletteSelectedRowEl.classList.remove('is-selected');
+  }
+  if (nextEl) {
+    nextEl.classList.add('is-selected');
+    if (typeof nextEl.scrollIntoView === 'function') {
+      nextEl.scrollIntoView({ block: 'nearest' });
     }
-  });
+  }
+  paletteSelectedRowEl = nextEl;
 }
 
 export function getCommandPaletteActions(callbacks: CommandPaletteCallbacks): PaletteItem[] {
@@ -279,15 +498,17 @@ export function getCommandPaletteActions(callbacks: CommandPaletteCallbacks): Pa
   return actions;
 }
 
-export function getCommandPaletteFolders(callbacks: CommandPaletteCallbacks): PaletteItem[] {
-  const visibleMainCount = state.entries.filter(e => !e.hiddenFromMain).length;
-  const unorganizedCount = state.entries.filter(e => getEntryFolderIds(e).length === 0).length;
+export function getCommandPaletteFolders(
+  callbacks: CommandPaletteCallbacks,
+  folderIndex?: PaletteFolderIndex
+): PaletteItem[] {
+  const idx = folderIndex || buildPaletteFolderIndex();
   const list: PaletteItem[] = [
     {
       id: 'folder-all',
       type: 'folder',
       title: 'All Bookmarks',
-      subtitle: `View all ${visibleMainCount} visible bookmarks`,
+      subtitle: `View all ${idx.visibleMainCount} visible bookmarks`,
       icon: '📁',
       badge: 'View',
       keywords: ['all', 'bookmarks', 'library'],
@@ -297,7 +518,7 @@ export function getCommandPaletteFolders(callbacks: CommandPaletteCallbacks): Pa
       id: 'folder-favorites',
       type: 'folder',
       title: 'Favorites',
-      subtitle: `View your starred favorites (${state.entries.filter(e => e.isFavorite).length})`,
+      subtitle: `View your starred favorites (${idx.favoritesCount})`,
       icon: '⭐',
       badge: 'View',
       keywords: ['favorite', 'favorites', 'starred'],
@@ -307,7 +528,7 @@ export function getCommandPaletteFolders(callbacks: CommandPaletteCallbacks): Pa
       id: 'folder-unorganized',
       type: 'folder',
       title: 'Unorganized',
-      subtitle: `Bookmarks not in any collection (${unorganizedCount})`,
+      subtitle: `Bookmarks not in any collection (${idx.unorganizedCount})`,
       icon: '📂',
       badge: 'View',
       keywords: ['unorganized', 'inbox', 'unsorted'],
@@ -315,13 +536,12 @@ export function getCommandPaletteFolders(callbacks: CommandPaletteCallbacks): Pa
     }
   ];
 
-  const brokenCount = state.entries.filter(e => e.health && e.health.status === 'broken').length;
-  if (brokenCount > 0) {
+  if (idx.brokenCount > 0) {
     list.push({
       id: 'folder-broken',
       type: 'folder',
       title: 'Broken Links',
-      subtitle: `${brokenCount} unreachable or dead links found`,
+      subtitle: `${idx.brokenCount} unreachable or dead links found`,
       icon: '⚠️',
       badge: 'Health',
       keywords: ['broken', 'dead', 'offline', 'error'],
@@ -329,8 +549,8 @@ export function getCommandPaletteFolders(callbacks: CommandPaletteCallbacks): Pa
     });
   }
 
-  state.folders.forEach(f => {
-    const count = state.entries.filter(e => entryBelongsToCollection(e, f.id)).length;
+  for (const f of state.folders) {
+    const count = idx.folderCounts.get(f.id) || 0;
     list.push({
       id: `folder-${f.id}`,
       type: 'folder',
@@ -342,12 +562,17 @@ export function getCommandPaletteFolders(callbacks: CommandPaletteCallbacks): Pa
       keywords: ['folder', 'collection', f.name.toLowerCase()],
       run: () => callbacks.setActiveFolder(f.id)
     });
-  });
+  }
 
   return list;
 }
 
-export function getCommandPaletteBookmarks(query: string, callbacks: CommandPaletteCallbacks): PaletteItem[] {
+export function getCommandPaletteBookmarks(
+  query: string,
+  callbacks: CommandPaletteCallbacks,
+  folderMapOverride?: Map<string, Folder>
+): PaletteItem[] {
+  const folderMap = folderMapOverride || buildPaletteFolderIndex().folderMap;
   const searchable = paletteIncludeHidden
     ? state.entries
     : state.entries.filter(e => !e.hiddenFromMain);
@@ -357,35 +582,50 @@ export function getCommandPaletteBookmarks(query: string, callbacks: CommandPale
       .slice()
       .sort((a, b) => (b.visitCount || 0) - (a.visitCount || 0) || new Date(b.dateAdded).getTime() - new Date(a.dateAdded).getTime())
       .slice(0, 6)
-      .map(entry => createBookmarkPaletteItem(entry, 'Frequent', callbacks));
+      .map(entry => createBookmarkPaletteItem(entry, 'Frequent', callbacks, folderMap));
   }
 
   const q = query.toLowerCase().trim();
   const matched: PaletteItem[] = [];
 
   for (const entry of searchable) {
-    const nameMatch = entry.name.toLowerCase().includes(q);
-    const urlMatch = entry.url.toLowerCase().includes(q);
-    const descMatch = (entry.description || '').toLowerCase().includes(q);
-    const catMatch = (entry.categories || []).some(c => c.toLowerCase().includes(q));
-    const folderMatch = getEntryFolderIds(entry).some(fid => {
-      const f = state.folders.find(col => col.id === fid);
-      return f ? f.name.toLowerCase().includes(q) : false;
-    });
+    let matches =
+      (entry.name || '').toLowerCase().includes(q) ||
+      (entry.url || '').toLowerCase().includes(q) ||
+      (entry.description || '').toLowerCase().includes(q) ||
+      (entry.categories || []).some(c => c.toLowerCase().includes(q));
 
-    if (nameMatch || urlMatch || descMatch || catMatch || folderMatch) {
-      matched.push(createBookmarkPaletteItem(entry, 'Bookmark', callbacks));
+    if (!matches) {
+      const fids = getEntryFolderIds(entry);
+      for (const fid of fids) {
+        const f = folderMap.get(fid);
+        if (f && f.name.toLowerCase().includes(q)) {
+          matches = true;
+          break;
+        }
+      }
+    }
+
+    if (matches) {
+      matched.push(createBookmarkPaletteItem(entry, 'Bookmark', callbacks, folderMap));
     }
   }
 
   return matched;
 }
 
-function createBookmarkPaletteItem(entry: BookmarkEntry, badgeLabel: string, callbacks: CommandPaletteCallbacks): PaletteItem {
+function createBookmarkPaletteItem(
+  entry: BookmarkEntry,
+  badgeLabel: string,
+  callbacks: CommandPaletteCallbacks,
+  folderMap: Map<string, Folder>
+): PaletteItem {
   const domain = getDomain(entry.url);
-  const entryFolders = getEntryFolderIds(entry)
-    .map(fid => state.folders.find(f => f.id === fid))
-    .filter((f): f is Folder => Boolean(f));
+  const entryFolders: Folder[] = [];
+  for (const fid of getEntryFolderIds(entry)) {
+    const f = folderMap.get(fid);
+    if (f) entryFolders.push(f);
+  }
   const primaryFolder = entryFolders[0] || null;
   let badge = badgeLabel;
   if (primaryFolder) {
@@ -413,12 +653,24 @@ export function renderCommandPaletteResults(rawQuery: string, callbacks: Command
   const paletteMatchCount = document.getElementById('paletteMatchCount');
   if (!commandPaletteResults) return;
 
+  bindPaletteResultsDelegation(commandPaletteResults);
+
   const query = (rawQuery || '').trim().toLowerCase();
   paletteFlatItems = [];
+  paletteRowElements = [];
+  paletteSelectedRowEl = null;
+  paletteBookmarkSectionEl = null;
+  paletteShowMoreRowEl = null;
+  paletteMatchedBookmarks = [];
+  paletteRenderedBookmarkCount = 0;
+  paletteNonBookmarkCount = 0;
+  paletteIsCappedQuery = Boolean(query);
 
+  const folderIndex = buildPaletteFolderIndex();
   const allActions = getCommandPaletteActions(callbacks);
-  const allFolders = getCommandPaletteFolders(callbacks);
-  const bookmarks = getCommandPaletteBookmarks(query, callbacks);
+  const allFolders = getCommandPaletteFolders(callbacks, folderIndex);
+  const bookmarks = getCommandPaletteBookmarks(query, callbacks, folderIndex.folderMap);
+  paletteMatchedBookmarks = bookmarks;
 
   let filteredActions: PaletteItem[] = [];
   let filteredFolders: PaletteItem[] = [];
@@ -443,18 +695,15 @@ export function renderCommandPaletteResults(rawQuery: string, callbacks: Command
 
   commandPaletteResults.innerHTML = '';
 
-  const sections: { title: string; items: PaletteItem[] }[] = [];
+  const nonBookmarkSections: { title: string; items: PaletteItem[] }[] = [];
   if (filteredActions.length > 0) {
-    sections.push({ title: 'Quick Actions', items: filteredActions });
+    nonBookmarkSections.push({ title: 'Quick Actions', items: filteredActions });
   }
   if (filteredFolders.length > 0) {
-    sections.push({ title: 'Collections & Views', items: filteredFolders });
-  }
-  if (bookmarks.length > 0) {
-    sections.push({ title: query ? 'Bookmarks' : 'Frequently Visited', items: bookmarks });
+    nonBookmarkSections.push({ title: 'Collections & Views', items: filteredFolders });
   }
 
-  if (sections.length === 0) {
+  if (nonBookmarkSections.length === 0 && bookmarks.length === 0) {
     commandPaletteResults.innerHTML = `
       <div class="palette-empty">
         No matches found for "<strong>${escapeHtml(rawQuery)}</strong>"
@@ -464,8 +713,9 @@ export function renderCommandPaletteResults(rawQuery: string, callbacks: Command
     return;
   }
 
-  let totalItems = 0;
-  sections.forEach(sec => {
+  const rootFrag = document.createDocumentFragment();
+
+  for (const sec of nonBookmarkSections) {
     const secEl = document.createElement('div');
     secEl.className = 'palette-section';
 
@@ -474,57 +724,61 @@ export function renderCommandPaletteResults(rawQuery: string, callbacks: Command
     titleEl.textContent = sec.title;
     secEl.appendChild(titleEl);
 
-    sec.items.forEach(item => {
+    for (const item of sec.items) {
       const itemIdx = paletteFlatItems.length;
       paletteFlatItems.push(item);
-      totalItems++;
-
-      const row = document.createElement('div');
-      row.className = `palette-item ${itemIdx === paletteSelectedIndex ? 'is-selected' : ''}`;
-      row.setAttribute('data-index', String(itemIdx));
-
-      const iconHtml = item.iconUrl
-        ? `<div class="palette-item-icon"><img src="${escapeHtml(item.iconUrl)}" alt="" onerror="this.parentElement.textContent='🌐'"></div>`
-        : `<div class="palette-item-icon" ${item.color ? `style="border-color: ${escapeHtml(item.color)};"` : ''}>${escapeHtml(
-            item.icon || '⚡'
-          )}</div>`;
-
-      const badgeHtml = item.badge
-        ? `<span class="palette-item-badge" ${item.color ? `style="background: ${escapeHtml(item.color)}18; color: ${escapeHtml(item.color)};"` : ''}>${escapeHtml(
-            item.badge
-          )}</span>`
-        : '';
-
-      row.innerHTML = `
-        ${iconHtml}
-        <div class="palette-item-info">
-          <div class="palette-item-title">${escapeHtml(item.title)}</div>
-          <div class="palette-item-subtitle">${escapeHtml(item.subtitle)}</div>
-        </div>
-        ${badgeHtml}
-      `;
-
-      row.addEventListener('click', () => {
-        closeCommandPalette();
-        item.run();
-      });
-
-      row.addEventListener('mouseenter', () => {
-        paletteSelectedIndex = itemIdx;
-        updatePaletteSelection();
-      });
-
+      paletteNonBookmarkCount++;
+      const row = createPaletteRowElement(item, itemIdx);
+      paletteRowElements.push(row);
       secEl.appendChild(row);
-    });
+    }
 
-    commandPaletteResults.appendChild(secEl);
-  });
-
-  if (paletteMatchCount) {
-    paletteMatchCount.textContent = `${totalItems} item${totalItems !== 1 ? 's' : ''}`;
+    rootFrag.appendChild(secEl);
   }
 
-  if (paletteSelectedIndex >= totalItems) {
+  if (bookmarks.length > 0) {
+    const secEl = document.createElement('div');
+    secEl.className = 'palette-section';
+    const titleEl = document.createElement('div');
+    titleEl.className = 'palette-section-title';
+    titleEl.textContent = query ? 'Bookmarks' : 'Frequently Visited';
+    secEl.appendChild(titleEl);
+
+    const initialBookmarkLimit = query ? PALETTE_BOOKMARK_BATCH : bookmarks.length;
+    const renderCount = Math.min(bookmarks.length, initialBookmarkLimit);
+    for (let i = 0; i < renderCount; i++) {
+      const item = bookmarks[i];
+      const itemIdx = paletteFlatItems.length;
+      paletteFlatItems.push(item);
+      const row = createPaletteRowElement(item, itemIdx);
+      paletteRowElements.push(row);
+      secEl.appendChild(row);
+    }
+    paletteRenderedBookmarkCount = renderCount;
+    paletteBookmarkSectionEl = secEl;
+
+    if (query && renderCount < bookmarks.length) {
+      const showMoreIdx = paletteFlatItems.length;
+      const remaining = bookmarks.length - renderCount;
+      paletteFlatItems.push({
+        id: '__show_more__',
+        type: 'action',
+        title: 'Show more',
+        subtitle: `${remaining} remaining`,
+        run: () => appendNextPaletteBookmarkBatch()
+      });
+      paletteShowMoreRowEl = buildShowMoreRow(showMoreIdx, remaining);
+      paletteRowElements.push(paletteShowMoreRowEl);
+      secEl.appendChild(paletteShowMoreRowEl);
+    }
+
+    rootFrag.appendChild(secEl);
+  }
+
+  commandPaletteResults.appendChild(rootFrag);
+  updatePaletteMatchCountLabel();
+
+  if (paletteSelectedIndex >= paletteFlatItems.length) {
     paletteSelectedIndex = 0;
   }
   updatePaletteSelection();
@@ -539,8 +793,14 @@ export function initCommandPalette(callbacks: CommandPaletteCallbacks): void {
   const commandPaletteHiddenToggle = document.getElementById('commandPaletteHiddenToggle');
   const cmdPaletteKbdLabel = document.getElementById('cmdPaletteKbdLabel');
 
+  paletteRenderDebounced = debounce((q: string) => {
+    paletteSelectedIndex = 0;
+    renderCommandPaletteResults(q, callbacks);
+  }, 60);
+
   if (commandPaletteHiddenToggle) {
     commandPaletteHiddenToggle.addEventListener('click', () => {
+      paletteRenderDebounced?.cancel();
       paletteIncludeHidden = !paletteIncludeHidden;
       updatePaletteHiddenToggleUI();
       paletteSelectedIndex = 0;
@@ -580,30 +840,35 @@ export function initCommandPalette(callbacks: CommandPaletteCallbacks): void {
       if (commandPaletteClearBtn) {
         commandPaletteClearBtn.style.display = q ? 'inline-flex' : 'none';
       }
-      paletteSelectedIndex = 0;
-      renderCommandPaletteResults(q, callbacks);
+      paletteRenderDebounced?.(q);
     });
 
     commandPaletteInput.addEventListener('keydown', e => {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
+        paletteRenderDebounced?.flush();
         if (paletteFlatItems.length > 0) {
           paletteSelectedIndex = (paletteSelectedIndex + 1) % paletteFlatItems.length;
           updatePaletteSelection();
         }
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
+        paletteRenderDebounced?.flush();
         if (paletteFlatItems.length > 0) {
           paletteSelectedIndex = (paletteSelectedIndex - 1 + paletteFlatItems.length) % paletteFlatItems.length;
           updatePaletteSelection();
         }
       } else if (e.key === 'Enter') {
         e.preventDefault();
+        paletteRenderDebounced?.flush();
         const selected = paletteFlatItems[paletteSelectedIndex];
-        if (selected) {
-          closeCommandPalette();
-          selected.run();
+        if (!selected) return;
+        if (selected.id === '__show_more__') {
+          appendNextPaletteBookmarkBatch();
+          return;
         }
+        closeCommandPalette();
+        selected.run();
       } else if (e.key === 'Escape') {
         e.preventDefault();
         closeCommandPalette();
@@ -613,6 +878,7 @@ export function initCommandPalette(callbacks: CommandPaletteCallbacks): void {
 
   if (commandPaletteClearBtn && commandPaletteInput) {
     commandPaletteClearBtn.addEventListener('click', () => {
+      paletteRenderDebounced?.cancel();
       commandPaletteInput.value = '';
       commandPaletteClearBtn.style.display = 'none';
       paletteSelectedIndex = 0;

@@ -1,7 +1,59 @@
-﻿export async function urlToDataUrl(imageUrl?: string | null): Promise<string> {
+﻿export interface UrlToDataUrlOptions {
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+const DEFAULT_ICON_TIMEOUT_MS = 4000;
+
+async function fetchWithTimeout(
+  url: string,
+  timeoutMs: number,
+  externalSignal?: AbortSignal
+): Promise<Response> {
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const onExternalAbort = () => {
+    controller.abort(externalSignal?.reason);
+  };
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      throw externalSignal.reason || new DOMException('Aborted', 'AbortError');
+    }
+    externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort(new DOMException(`Icon request timed out after ${timeoutMs}ms`, 'TimeoutError'));
+  }, timeoutMs);
+
+  try {
+    return await fetch(url, { mode: 'cors', signal: controller.signal });
+  } catch (err) {
+    if (timedOut) {
+      throw new Error(`Icon fetch timed out (${timeoutMs}ms)`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+}
+
+export async function urlToDataUrl(
+  imageUrl?: string | null,
+  options: UrlToDataUrlOptions = {}
+): Promise<string> {
   if (!imageUrl || imageUrl.startsWith('data:')) {
     return imageUrl || '';
   }
+
+  const timeoutMs = options.timeoutMs ?? DEFAULT_ICON_TIMEOUT_MS;
+  const signal = options.signal;
 
   const blobToDataUrl = (blob: Blob): Promise<string> =>
     new Promise((resolve, reject) => {
@@ -11,42 +63,10 @@
       reader.readAsDataURL(blob);
     });
 
-  const imageToDataUrl = (src: string): Promise<string> =>
-    new Promise((resolve, reject) => {
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.onload = () => {
-        try {
-          const maxDim = 128;
-          let w = img.naturalWidth || img.width || 64;
-          let h = img.naturalHeight || img.height || 64;
-          if (w > maxDim || h > maxDim) {
-            if (w > h) {
-              h = Math.round((h * maxDim) / w);
-              w = maxDim;
-            } else {
-              w = Math.round((w * maxDim) / h);
-              h = maxDim;
-            }
-          }
-          const canvas = document.createElement('canvas');
-          canvas.width = w || 64;
-          canvas.height = h || 64;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) return reject(new Error('Canvas context not available'));
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          resolve(canvas.toDataURL('image/png'));
-        } catch (err) {
-          reject(err);
-        }
-      };
-      img.onerror = reject;
-      img.src = src;
-    });
-
-  // Strategy 1: Direct fetch with CORS
+  // Strategy 1: Direct fetch with CORS + timeout
   try {
-    const resp = await fetch(imageUrl, { mode: 'cors' });
+    if (signal?.aborted) return imageUrl;
+    const resp = await fetchWithTimeout(imageUrl, timeoutMs, signal);
     if (resp.ok) {
       const blob = await resp.blob();
       if (blob && blob.size > 0) {
@@ -56,19 +76,12 @@
     }
   } catch (_) {}
 
-  // Strategy 2: Image element with crossOrigin drawing to canvas
+  // Strategy 2: Open CORS image proxy (images.weserv.nl) + timeout
   try {
-    const dataUrl = await imageToDataUrl(imageUrl);
-    if (dataUrl && dataUrl.startsWith('data:image')) {
-      return dataUrl;
-    }
-  } catch (_) {}
-
-  // Strategy 3: Open CORS image proxy (images.weserv.nl)
-  try {
+    if (signal?.aborted) return imageUrl;
     const cleanUrl = imageUrl.replace(/^https?:\/\//i, '');
     const proxyUrl = `https://images.weserv.nl/?url=${encodeURIComponent(cleanUrl)}&w=128&output=png`;
-    const resp = await fetch(proxyUrl, { mode: 'cors' });
+    const resp = await fetchWithTimeout(proxyUrl, timeoutMs, signal);
     if (resp.ok) {
       const blob = await resp.blob();
       if (blob && blob.size > 0) {
@@ -78,6 +91,6 @@
     }
   } catch (_) {}
 
-  // Strategy 4: Fallback to original URL
+  // Fallback to original URL
   return imageUrl;
 }

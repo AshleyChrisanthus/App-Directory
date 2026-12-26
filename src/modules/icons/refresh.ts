@@ -148,7 +148,14 @@ export function updateCardPendingState(id: string, onUpdate?: () => void): void 
   }
 }
 
-export async function fetchMultiSourceBestIcon(url: string): Promise<string | null> {
+function isValidIconDataUrl(value: unknown): value is string {
+  return typeof value === 'string' && value.startsWith('data:image') && value.length > 250;
+}
+
+export async function fetchMultiSourceBestIcon(
+  url: string,
+  timeoutMs = 4000
+): Promise<string | null> {
   if (!url) return null;
   const targetUrl = ensureProtocol(url.trim());
   const domain = getDomain(targetUrl);
@@ -170,16 +177,60 @@ export async function fetchMultiSourceBestIcon(url: string): Promise<string | nu
     `https://icons.duckduckgo.com/ip3/${domain}.ico`
   ];
 
-  for (const src of sources) {
-    try {
-      const dataUrl = await urlToDataUrl(src);
-      if (dataUrl && dataUrl.length > 250) {
-        return dataUrl;
-      }
-    } catch {}
-  }
+  const controllers = sources.map(() => new AbortController());
+  const settled: boolean[] = sources.map(() => false);
+  const results: Array<string | null> = sources.map(() => null);
 
-  return null;
+  return new Promise<string | null>(resolve => {
+    let resolved = false;
+
+    const finalize = (winner: string | null) => {
+      if (resolved) return;
+      resolved = true;
+      for (const ctrl of controllers) {
+        try {
+          ctrl.abort();
+        } catch (_) {}
+      }
+      resolve(winner);
+    };
+
+    const evaluatePriority = () => {
+      if (resolved) return;
+      for (let i = 0; i < sources.length; i++) {
+        if (!settled[i]) {
+          // Higher-priority source is still pending; wait for it
+          return;
+        }
+        if (results[i]) {
+          // All higher-priority sources failed; confirm this winner and abort lower-priority probes
+          for (let j = i + 1; j < controllers.length; j++) {
+            try {
+              controllers[j].abort();
+            } catch (_) {}
+          }
+          finalize(results[i]);
+          return;
+        }
+      }
+      // All sources settled with no valid icon
+      finalize(null);
+    };
+
+    sources.forEach((src, idx) => {
+      urlToDataUrl(src, { timeoutMs, signal: controllers[idx].signal })
+        .then(dataUrl => {
+          results[idx] = isValidIconDataUrl(dataUrl) ? dataUrl : null;
+        })
+        .catch(() => {
+          results[idx] = null;
+        })
+        .finally(() => {
+          settled[idx] = true;
+          evaluatePriority();
+        });
+    });
+  });
 }
 
 export async function refreshEntryIcon(id: string, btnElement: HTMLElement | null = null, onUpdate?: () => void): Promise<void> {
@@ -245,7 +296,11 @@ export async function refreshAllIcons(onUpdate?: () => void): Promise<void> {
       const domain = getDomain(ensureProtocol(entry.url));
       const candidateDataUrl = await fetchWithBackoff(
         async () => {
-          return await fetchMultiSourceBestIcon(entry.url);
+          const icon = await fetchMultiSourceBestIcon(entry.url);
+          if (!icon) {
+            throw new Error(`No icon found for ${domain || entry.url}`);
+          }
+          return icon;
         },
         {
           maxRetries: 1,
