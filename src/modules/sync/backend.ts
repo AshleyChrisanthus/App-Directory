@@ -1,4 +1,4 @@
-import type { EncryptedVaultEnvelope, SyncConfig } from './types';
+import type { EncryptedVaultEnvelope, SyncConfig, CloudGetResult, CloudPutResult } from './types';
 import { deriveVaultAuthToken } from './crypto';
 
 const VAULT_ID_REGEX = /^[A-Za-z0-9_-]{8,64}$/;
@@ -55,6 +55,8 @@ export function validateSyncEndpoint(rawEndpoint: string): string {
 export interface CloudLockerAdapter {
   get(vaultId: string): Promise<EncryptedVaultEnvelope | null>;
   put(vaultId: string, envelope: EncryptedVaultEnvelope): Promise<boolean>;
+  getConditional?(vaultId: string, options?: { ifNoneMatch?: string | null }): Promise<CloudGetResult>;
+  putWithMeta?(vaultId: string, envelope: EncryptedVaultEnvelope): Promise<CloudPutResult>;
 }
 
 /**
@@ -196,10 +198,11 @@ export class CustomWorkerLocker implements CloudLockerAdapter {
     return validateSyncEndpoint(this.endpoint);
   }
 
-  private async getHeaders(): Promise<HeadersInit> {
+  private async getHeaders(extraHeaders?: Record<string, string>): Promise<HeadersInit> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
-      'X-App-Client': 'AppDirectory-E2EE-v1'
+      'X-App-Client': 'AppDirectory-E2EE-v1',
+      ...(extraHeaders || {})
     };
     if (this.authHeader) {
       headers['Authorization'] = this.authHeader.startsWith('Bearer ')
@@ -212,29 +215,54 @@ export class CustomWorkerLocker implements CloudLockerAdapter {
     return headers;
   }
 
-  async get(vaultId: string): Promise<EncryptedVaultEnvelope | null> {
+  private parseRevisionHeader(res: Response): number | null {
+    const raw = res.headers?.get?.('X-Vault-Version');
+    if (!raw) return null;
+    const parsed = Number.parseInt(raw, 10);
+    return Number.isInteger(parsed) ? parsed : null;
+  }
+
+  async getConditional(vaultId: string, options?: { ifNoneMatch?: string | null }): Promise<CloudGetResult> {
     const base = this.assertEndpoint();
     const url = `${base}/api/vault/${encodeURIComponent(vaultId)}`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
+    const extraHeaders = options?.ifNoneMatch ? { 'If-None-Match': options.ifNoneMatch } : undefined;
 
     try {
-      const headers = await this.getHeaders();
+      const headers = await this.getHeaders(extraHeaders);
       const res = await fetch(url, {
         method: 'GET',
         headers,
         signal: controller.signal
       });
 
+      const etag = res.headers?.get?.('ETag') || null;
+      const headerRevision = this.parseRevisionHeader(res);
+
+      if (res.status === 304) {
+        return {
+          status: 'not_modified',
+          etag: etag || options?.ifNoneMatch || null,
+          revision: headerRevision
+        };
+      }
       if (res.status === 404) {
-        return null;
+        return { status: 'not_found' };
       }
       if (!res.ok) {
         throw new Error(`Cloud locker returned HTTP ${res.status}: ${res.statusText}`);
       }
 
-      const data = await res.json();
-      return data as EncryptedVaultEnvelope;
+      const data = (await res.json()) as EncryptedVaultEnvelope;
+      const bodyRevision =
+        typeof data?.revision === 'number' && Number.isInteger(data.revision) ? data.revision : null;
+      return {
+        status: 'ok',
+        envelope: data,
+        etag,
+        revision: headerRevision ?? bodyRevision
+      };
     } catch (err: any) {
       if (err.name === 'AbortError') {
         throw new Error('Cloud sync request timed out (10s)');
@@ -245,14 +273,23 @@ export class CustomWorkerLocker implements CloudLockerAdapter {
     }
   }
 
-  async put(vaultId: string, envelope: EncryptedVaultEnvelope): Promise<boolean> {
+  async get(vaultId: string): Promise<EncryptedVaultEnvelope | null> {
+    const res = await this.getConditional(vaultId);
+    return res.status === 'ok' ? res.envelope : null;
+  }
+
+  async putWithMeta(vaultId: string, envelope: EncryptedVaultEnvelope): Promise<CloudPutResult> {
     const base = this.assertEndpoint();
     const url = `${base}/api/vault/${encodeURIComponent(vaultId)}`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
+    const extraHeaders =
+      typeof envelope.expectedRevision === 'number' && Number.isInteger(envelope.expectedRevision)
+        ? { 'If-Match': `"v${envelope.expectedRevision}"` }
+        : undefined;
 
     try {
-      const headers = await this.getHeaders();
+      const headers = await this.getHeaders(extraHeaders);
       const res = await fetch(url, {
         method: 'PUT',
         headers,
@@ -263,7 +300,20 @@ export class CustomWorkerLocker implements CloudLockerAdapter {
       if (!res.ok) {
         throw new Error(`Cloud locker update failed (HTTP ${res.status}): ${res.statusText}`);
       }
-      return true;
+
+      let etag = res.headers?.get?.('ETag') || null;
+      let revision = this.parseRevisionHeader(res);
+      try {
+        const body = await res.json();
+        if (body && typeof body === 'object') {
+          if (!etag && typeof body.etag === 'string') etag = body.etag;
+          if (revision === null && typeof body.version === 'number' && Number.isInteger(body.version)) {
+            revision = body.version;
+          }
+        }
+      } catch (_) {}
+
+      return { ok: true, etag, revision };
     } catch (err: any) {
       if (err.name === 'AbortError') {
         throw new Error('Cloud sync upload timed out (10s)');
@@ -272,6 +322,11 @@ export class CustomWorkerLocker implements CloudLockerAdapter {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  async put(vaultId: string, envelope: EncryptedVaultEnvelope): Promise<boolean> {
+    const res = await this.putWithMeta(vaultId, envelope);
+    return res.ok;
   }
 }
 
@@ -302,8 +357,8 @@ export class SupabaseLocker implements CloudLockerAdapter {
     };
   }
 
-  async get(vaultId: string): Promise<EncryptedVaultEnvelope | null> {
-    const endpoint = `${this.url}/rest/v1/sync_vaults?vault_id=eq.${encodeURIComponent(vaultId)}&select=envelope`;
+  async getConditional(vaultId: string, options?: { ifNoneMatch?: string | null }): Promise<CloudGetResult> {
+    const endpoint = `${this.url}/rest/v1/sync_vaults?vault_id=eq.${encodeURIComponent(vaultId)}&select=envelope,updated_at`;
     const res = await fetch(endpoint, {
       method: 'GET',
       headers: this.getHeaders()
@@ -315,13 +370,29 @@ export class SupabaseLocker implements CloudLockerAdapter {
 
     const rows = await res.json();
     if (Array.isArray(rows) && rows.length > 0 && rows[0].envelope) {
-      return rows[0].envelope as EncryptedVaultEnvelope;
+      const updatedAt = typeof rows[0].updated_at === 'string' ? rows[0].updated_at : null;
+      const etag = updatedAt ? `"sb:${updatedAt}"` : null;
+      if (options?.ifNoneMatch && etag && options.ifNoneMatch === etag) {
+        return { status: 'not_modified', etag, revision: null };
+      }
+      return {
+        status: 'ok',
+        envelope: rows[0].envelope as EncryptedVaultEnvelope,
+        etag,
+        revision: null
+      };
     }
-    return null;
+    return { status: 'not_found' };
   }
 
-  async put(vaultId: string, envelope: EncryptedVaultEnvelope): Promise<boolean> {
+  async get(vaultId: string): Promise<EncryptedVaultEnvelope | null> {
+    const res = await this.getConditional(vaultId);
+    return res.status === 'ok' ? res.envelope : null;
+  }
+
+  async putWithMeta(vaultId: string, envelope: EncryptedVaultEnvelope): Promise<CloudPutResult> {
     const endpoint = `${this.url}/rest/v1/sync_vaults`;
+    const updatedAt = new Date().toISOString();
     const headers = {
       ...this.getHeaders(),
       Prefer: 'resolution=merge-duplicates'
@@ -333,14 +404,19 @@ export class SupabaseLocker implements CloudLockerAdapter {
       body: JSON.stringify({
         vault_id: vaultId,
         envelope,
-        updated_at: new Date().toISOString()
+        updated_at: updatedAt
       })
     });
 
     if (!res.ok) {
       throw new Error(`Supabase upsert failed: HTTP ${res.status}`);
     }
-    return true;
+    return { ok: true, etag: `"sb:${updatedAt}"`, revision: null };
+  }
+
+  async put(vaultId: string, envelope: EncryptedVaultEnvelope): Promise<boolean> {
+    const res = await this.putWithMeta(vaultId, envelope);
+    return res.ok;
   }
 }
 

@@ -1,6 +1,6 @@
 import type { Folder, BookmarkEntry } from '../../types';
 import { state } from '../../core/state';
-import { getLatestStoredEntries, saveEntries, saveFolders } from '../../core/storage';
+import { getLatestStoredEntries, saveEntriesBatch, saveFolder } from '../../core/storage';
 import { escapeHtml, showToast, getFaviconUrl } from '../../utils/dom';
 import {
   getEntryFolderIds,
@@ -81,6 +81,7 @@ export function saveFolderForm(e: Event, onFolderUpdated?: () => void): void {
   const color = (folderColorInput && folderColorInput.value) || '#0a84ff';
 
   let createdFolderId: string | null = null;
+  let savedFolder: Folder | null = null;
 
   if (state.editingFolderId) {
     const folder = state.folders.find(f => f.id === state.editingFolderId);
@@ -89,6 +90,7 @@ export function saveFolderForm(e: Event, onFolderUpdated?: () => void): void {
       folder.icon = icon;
       folder.color = color;
       (folder as any).dateModified = new Date().toISOString();
+      savedFolder = folder;
       showToast(`Updated collection "${name}"`);
     }
   } else {
@@ -101,10 +103,13 @@ export function saveFolderForm(e: Event, onFolderUpdated?: () => void): void {
     };
     state.folders.push(newFolder);
     createdFolderId = newFolder.id;
+    savedFolder = newFolder;
     showToast(`Created collection "${name}" 📁`);
   }
 
-  saveFolders();
+  if (savedFolder) {
+    saveFolder(savedFolder);
+  }
   const cb = inlineFolderCallback;
   closeFolderModal();
   renderFoldersSidebar(onFolderUpdated);
@@ -296,6 +301,7 @@ export function commitAddBookmarksToFolder(onSuccess?: () => void): void {
   if (count === 0) return;
 
   const diskList = getLatestStoredEntries();
+  const modifiedEntries: BookmarkEntry[] = [];
   diskList.forEach(entry => {
     if (selectedBookmarksToMove.has(entry.id)) {
       const currentIds = getEntryFolderIds(entry);
@@ -303,10 +309,13 @@ export function commitAddBookmarksToFolder(onSuccess?: () => void): void {
         syncLegacyFolderFields(entry, [...currentIds, folder.id], entry.hiddenFromMain);
       }
       (entry as any).dateModified = new Date().toISOString();
+      modifiedEntries.push(entry);
     }
   });
 
-  saveEntries(diskList);
+  if (modifiedEntries.length > 0) {
+    saveEntriesBatch(modifiedEntries);
+  }
   closeAddBookmarksModal();
   renderFoldersSidebar(onSuccess);
   if (onSuccess) onSuccess();

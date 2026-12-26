@@ -1,6 +1,6 @@
 import type { BookmarkHealth } from '../../types';
 import { state } from '../../core/state';
-import { getLatestStoredEntries, saveEntries } from '../../core/storage';
+import { getLatestStoredEntries, saveEntry, saveEntriesBatch } from '../../core/storage';
 import { DomainCircuitBreaker } from '../../core/queue';
 import { getDomain, escapeHtml, showToast, timeAgo, sanitizeHttpUrl } from '../../utils/dom';
 
@@ -311,7 +311,7 @@ export async function testSingleBookmarkHealth(entryId: string, onUpdate?: () =>
   (entry as any).dateModified = new Date().toISOString();
 
   currentlyCheckingIds.delete(entryId);
-  saveEntries(diskList);
+  saveEntry(entry);
   renderHealthModalList(savedHealthEditCallback || undefined, savedHealthDeleteCallback || undefined, onUpdate || savedHealthUpdateCallback || undefined);
   const cb = onUpdate || savedHealthUpdateCallback;
   if (cb) cb();
@@ -354,6 +354,8 @@ export async function startHealthScan(onlyBroken = false, onUpdate?: () => void)
   const workerCount = Math.min(4, queue.length);
   const circuitBreaker = new DomainCircuitBreaker(2);
 
+  const checkedEntries: typeof targets = [];
+
   async function worker(): Promise<void> {
     while (queue.length > 0 && !healthAbortRequested) {
       const item = queue.shift();
@@ -382,6 +384,7 @@ export async function startHealthScan(onlyBroken = false, onUpdate?: () => void)
 
       item.health = healthRes;
       (item as any).dateModified = new Date().toISOString();
+      checkedEntries.push(item);
       currentlyCheckingIds.delete(item.id);
       completed++;
 
@@ -399,7 +402,9 @@ export async function startHealthScan(onlyBroken = false, onUpdate?: () => void)
   const workers = Array.from({ length: workerCount }, () => worker());
   await Promise.all(workers);
 
-  saveEntries(diskList);
+  if (checkedEntries.length > 0) {
+    saveEntriesBatch(checkedEntries);
+  }
   isHealthScanning = false;
 
   if (healthProgressWrap) healthProgressWrap.style.display = 'none';

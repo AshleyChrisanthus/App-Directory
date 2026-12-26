@@ -1,6 +1,6 @@
 import type { BookmarkEntry } from '../../types';
 import { state } from '../../core/state';
-import { getLatestStoredEntries, saveEntries } from '../../core/storage';
+import { getLatestStoredEntries, saveEntry, saveEntriesBatch } from '../../core/storage';
 import { DomainCircuitBreaker, runWorkerQueue, fetchWithBackoff } from '../../core/queue';
 import { urlToDataUrl } from '../../utils/icon-converter';
 import { ensureProtocol, getDomain, escapeHtml, showToast } from '../../utils/dom';
@@ -306,7 +306,7 @@ export function acceptPendingIcon(id: string, onUpdate?: () => void): void {
     entry.iconUrl = newIcon;
     delete entry.icon;
     entry.dateModified = new Date().toISOString();
-    saveEntries(diskList);
+    saveEntry(entry);
     state.pendingIcons.delete(id);
     updatePendingIconsUI();
     updateCardPendingState(id, onUpdate);
@@ -333,17 +333,21 @@ export function acceptAllPendingIcons(onUpdate?: () => void): void {
   let count = 0;
   const acceptedIds = Array.from(state.pendingIcons.keys());
 
+  const modifiedEntries: BookmarkEntry[] = [];
   for (const [id, newIcon] of state.pendingIcons.entries()) {
     const entry = diskList.find(e => e.id === id);
     if (entry) {
       entry.iconUrl = newIcon;
       delete entry.icon;
       entry.dateModified = new Date().toISOString();
+      modifiedEntries.push(entry);
       count++;
     }
   }
 
-  saveEntries(diskList);
+  if (modifiedEntries.length > 0) {
+    saveEntriesBatch(modifiedEntries);
+  }
   state.pendingIcons.clear();
   updatePendingIconsUI();
   acceptedIds.forEach(id => updateCardPendingState(id, onUpdate));
@@ -366,7 +370,7 @@ export async function cacheExistingIconsOffline(onUpdate?: () => void): Promise<
   });
   if (unCached.length === 0) return;
 
-  let changed = false;
+  const modifiedEntries: BookmarkEntry[] = [];
   await runWorkerQueue(unCached, 8, async (entry) => {
     try {
       const currentIcon = entry.iconUrl || entry.icon;
@@ -374,13 +378,13 @@ export async function cacheExistingIconsOffline(onUpdate?: () => void): Promise<
       if (dataUrl && dataUrl.startsWith('data:image')) {
         entry.iconUrl = dataUrl;
         delete entry.icon;
-        changed = true;
+        modifiedEntries.push(entry);
       }
     } catch (_) {}
   });
 
-  if (changed) {
-    saveEntries(state.entries);
+  if (modifiedEntries.length > 0) {
+    saveEntriesBatch(modifiedEntries);
     if (onUpdate) onUpdate();
   }
 }

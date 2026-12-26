@@ -2,12 +2,14 @@ import type { EncryptedVaultEnvelope, DecryptedSyncPayload } from './types';
 
 // Helper: base64 <-> Uint8Array
 export function bytesToBase64(bytes: Uint8Array): string {
-  let binary = '';
+  const CHUNK_SIZE = 0x8000;
+  const parts: string[] = [];
   const len = bytes.byteLength;
-  for (let i = 0; i < len; i++) {
-    binary += String.fromCharCode(bytes[i]);
+  for (let i = 0; i < len; i += CHUNK_SIZE) {
+    const chunk = bytes.subarray(i, Math.min(i + CHUNK_SIZE, len));
+    parts.push(String.fromCharCode.apply(null, chunk as unknown as number[]));
   }
-  return btoa(binary);
+  return btoa(parts.join(''));
 }
 
 export function base64ToBytes(base64: string): Uint8Array {

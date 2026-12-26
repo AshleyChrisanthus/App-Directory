@@ -6,9 +6,46 @@ import {
   openAppDB,
   idbGetAllEntries,
   idbSetAllEntries,
+  idbPutEntry,
+  idbPutEntriesBatch,
+  idbDeleteEntry,
   idbGetAllFolders,
-  idbSetAllFolders
+  idbSetAllFolders,
+  idbPutFolder,
+  idbPutFoldersBatch,
+  idbDeleteFolder
 } from './idb';
+
+export interface SaveOptions {
+  notify?: boolean;
+  skipPush?: boolean;
+}
+
+const mutationListeners = new Set<() => void>();
+
+export function registerEntriesMutationListener(listener: () => void): () => void {
+  mutationListeners.add(listener);
+  return () => mutationListeners.delete(listener);
+}
+
+function emitEntriesMutated(): void {
+  mutationListeners.forEach(fn => {
+    try { fn(); } catch (_) {}
+  });
+}
+
+function notifySyncManager(skipPush?: boolean): void {
+  if (skipPush) return;
+  try {
+    const mgr = (window as any).__APP_SYNC_MANAGER__;
+    if (typeof mgr !== 'undefined') {
+      if (typeof mgr.markDirty === 'function') {
+        mgr.markDirty();
+      }
+      mgr.schedulePush();
+    }
+  } catch (_) {}
+}
 
 const MIGRATED_FLAG_KEY = 'appDirectory_idb_migrated';
 
@@ -223,10 +260,12 @@ export async function initStorage(): Promise<void> {
 
     state.entries = entries;
     state.folders = folders;
+    emitEntriesMutated();
   } catch (err) {
     console.error('[Storage] IndexedDB initialization failed, falling back to localStorage:', err);
     // Fallback if IndexedDB is disabled
     loadFallbackFromLocalStorage();
+    emitEntriesMutated();
   }
 }
 
@@ -255,6 +294,7 @@ export async function reloadFromStorage(): Promise<void> {
   try {
     const [entries, folders] = await Promise.all([idbGetAllEntries(), idbGetAllFolders()]);
     state.entries = entries.map(e => migrateEntry({ ...e })).filter(Boolean) as BookmarkEntry[];
+    emitEntriesMutated();
     if (folders && folders.length > 0) {
       state.folders = folders;
     }
@@ -267,22 +307,19 @@ export function loadEntries(): BookmarkEntry[] {
   return state.entries;
 }
 
-export function saveEntries(targetList: BookmarkEntry[] | null = null): Promise<void> {
+export function saveEntries(targetList: BookmarkEntry[] | null = null, options: SaveOptions = {}): Promise<void> {
   if (targetList) {
     state.entries = targetList;
   } else if (!state.entries) {
     state.entries = [];
   }
+  emitEntriesMutated();
 
   // Persist to IndexedDB asynchronously
   return idbSetAllEntries(state.entries)
     .then(() => {
-      notifyOtherTabs('SYNC_DATA');
-      try {
-        if (typeof (window as any).__APP_SYNC_MANAGER__ !== 'undefined') {
-          (window as any).__APP_SYNC_MANAGER__.schedulePush();
-        }
-      } catch (_) {}
+      if (options.notify !== false) notifyOtherTabs('SYNC_DATA');
+      notifySyncManager(options.skipPush);
     })
     .catch((err) => {
       console.error('[Storage] Failed to save entries to IndexedDB:', err);
@@ -293,23 +330,164 @@ export function saveEntries(targetList: BookmarkEntry[] | null = null): Promise<
     });
 }
 
+export function saveEntry(entry: BookmarkEntry, options: SaveOptions = {}): Promise<void> {
+  if (!state.entries) state.entries = [];
+  const idx = state.entries.findIndex(e => e.id === entry.id);
+  if (idx !== -1) {
+    state.entries[idx] = entry;
+  } else {
+    state.entries.push(entry);
+  }
+  emitEntriesMutated();
+
+  return idbPutEntry(entry)
+    .then(() => {
+      if (options.notify !== false) notifyOtherTabs('SYNC_DATA');
+      notifySyncManager(options.skipPush);
+    })
+    .catch((err) => {
+      console.error('[Storage] Failed to save entry to IndexedDB:', err);
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state.entries));
+      } catch (_) {}
+    });
+}
+
+export function deleteStoredEntry(id: string, options: SaveOptions = {}): Promise<void> {
+  if (!state.entries) state.entries = [];
+  state.entries = state.entries.filter(e => e.id !== id);
+  emitEntriesMutated();
+
+  return idbDeleteEntry(id)
+    .then(() => {
+      if (options.notify !== false) notifyOtherTabs('SYNC_DATA');
+      notifySyncManager(options.skipPush);
+    })
+    .catch((err) => {
+      console.error('[Storage] Failed to delete entry from IndexedDB:', err);
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state.entries));
+      } catch (_) {}
+    });
+}
+
+export function saveEntriesBatch(entries: BookmarkEntry[], options: SaveOptions = {}): Promise<void> {
+  if (!state.entries) state.entries = [];
+  if (entries.length === 0) return Promise.resolve();
+
+  const indexMap = new Map<string, number>();
+  for (let i = 0; i < state.entries.length; i++) {
+    indexMap.set(state.entries[i].id, i);
+  }
+  for (const entry of entries) {
+    const idx = indexMap.get(entry.id);
+    if (idx !== undefined) {
+      state.entries[idx] = entry;
+    } else {
+      indexMap.set(entry.id, state.entries.length);
+      state.entries.push(entry);
+    }
+  }
+  emitEntriesMutated();
+
+  return idbPutEntriesBatch(entries)
+    .then(() => {
+      if (options.notify !== false) notifyOtherTabs('SYNC_DATA');
+      notifySyncManager(options.skipPush);
+    })
+    .catch((err) => {
+      console.error('[Storage] Failed to save entries batch to IndexedDB:', err);
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state.entries));
+      } catch (_) {}
+    });
+}
+
 export function loadFolders(): Folder[] {
   return state.folders;
 }
 
-export function saveFolders(data: Folder[] = state.folders, notify = true): Promise<void> {
+export function saveFolders(
+  data: Folder[] = state.folders,
+  notifyOrOptions: boolean | SaveOptions = true
+): Promise<void> {
+  const options: SaveOptions =
+    typeof notifyOrOptions === 'boolean' ? { notify: notifyOrOptions } : notifyOrOptions;
   state.folders = data;
   return idbSetAllFolders(state.folders)
     .then(() => {
-      if (notify) notifyOtherTabs('SYNC_DATA');
-      try {
-        if (typeof (window as any).__APP_SYNC_MANAGER__ !== 'undefined') {
-          (window as any).__APP_SYNC_MANAGER__.schedulePush();
-        }
-      } catch (_) {}
+      if (options.notify !== false) notifyOtherTabs('SYNC_DATA');
+      notifySyncManager(options.skipPush);
     })
     .catch((err) => {
       console.error('[Storage] Failed to save folders to IndexedDB:', err);
+      try {
+        localStorage.setItem(STORAGE_FOLDERS_KEY, JSON.stringify(state.folders));
+      } catch (_) {}
+    });
+}
+
+export function saveFolder(folder: Folder, options: SaveOptions = {}): Promise<void> {
+  if (!state.folders) state.folders = [];
+  const idx = state.folders.findIndex(f => f.id === folder.id);
+  if (idx !== -1) {
+    state.folders[idx] = folder;
+  } else {
+    state.folders.push(folder);
+  }
+  return idbPutFolder(folder)
+    .then(() => {
+      if (options.notify !== false) notifyOtherTabs('SYNC_DATA');
+      notifySyncManager(options.skipPush);
+    })
+    .catch((err) => {
+      console.error('[Storage] Failed to save folder to IndexedDB:', err);
+      try {
+        localStorage.setItem(STORAGE_FOLDERS_KEY, JSON.stringify(state.folders));
+      } catch (_) {}
+    });
+}
+
+export function saveFoldersBatch(folders: Folder[], options: SaveOptions = {}): Promise<void> {
+  if (!state.folders) state.folders = [];
+  if (folders.length === 0) return Promise.resolve();
+
+  const indexMap = new Map<string, number>();
+  for (let i = 0; i < state.folders.length; i++) {
+    indexMap.set(state.folders[i].id, i);
+  }
+  for (const folder of folders) {
+    const idx = indexMap.get(folder.id);
+    if (idx !== undefined) {
+      state.folders[idx] = folder;
+    } else {
+      indexMap.set(folder.id, state.folders.length);
+      state.folders.push(folder);
+    }
+  }
+  return idbPutFoldersBatch(folders)
+    .then(() => {
+      if (options.notify !== false) notifyOtherTabs('SYNC_DATA');
+      notifySyncManager(options.skipPush);
+    })
+    .catch((err) => {
+      console.error('[Storage] Failed to save folders batch to IndexedDB:', err);
+      try {
+        localStorage.setItem(STORAGE_FOLDERS_KEY, JSON.stringify(state.folders));
+      } catch (_) {}
+    });
+}
+
+export function deleteStoredFolder(id: string, options: SaveOptions = {}): Promise<void> {
+  if (!state.folders) state.folders = [];
+  state.folders = state.folders.filter(f => f.id !== id);
+  return idbDeleteFolder(id)
+    .then(() => {
+      if (options.notify !== false) notifyOtherTabs('SYNC_DATA');
+      notifySyncManager(options.skipPush);
+    })
+    .catch((err) => {
+      console.error('[Storage] Failed to delete folder from IndexedDB:', err);
       try {
         localStorage.setItem(STORAGE_FOLDERS_KEY, JSON.stringify(state.folders));
       } catch (_) {}

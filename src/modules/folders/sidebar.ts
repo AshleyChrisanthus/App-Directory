@@ -1,7 +1,7 @@
 import type { Folder, ActiveFolderId } from '../../types';
 import { SIDEBAR_STATE_KEY } from '../../core/constants';
 import { state } from '../../core/state';
-import { getLatestStoredEntries, saveEntries, saveFolders } from '../../core/storage';
+import { getLatestStoredEntries, saveEntry, saveEntriesBatch, saveFolder, deleteStoredFolder } from '../../core/storage';
 import { escapeHtml, showToast } from '../../utils/dom';
 import {
   isUserCollectionId,
@@ -179,7 +179,7 @@ export function setCollectionMembersVisibility(
   if (!folder) return;
 
   const diskList = getLatestStoredEntries();
-  let updatedCount = 0;
+  const modifiedEntries: typeof diskList = [];
   const now = new Date().toISOString();
 
   diskList.forEach(entry => {
@@ -188,19 +188,19 @@ export function setCollectionMembersVisibility(
       if (currentHidden !== hide) {
         syncLegacyFolderFields(entry, getEntryFolderIds(entry), hide);
         entry.dateModified = now;
-        updatedCount++;
+        modifiedEntries.push(entry);
       }
     }
   });
 
-  if (updatedCount === 0) return;
+  if (modifiedEntries.length === 0) return;
 
-  saveEntries(diskList);
+  saveEntriesBatch(modifiedEntries);
   if (onUpdate) onUpdate();
   showToast(
     hide
-      ? `Hidden ${updatedCount} website${updatedCount !== 1 ? 's' : ''} from Main view`
-      : `Shown ${updatedCount} website${updatedCount !== 1 ? 's' : ''} in Main view`
+      ? `Hidden ${modifiedEntries.length} website${modifiedEntries.length !== 1 ? 's' : ''} from Main view`
+      : `Shown ${modifiedEntries.length} website${modifiedEntries.length !== 1 ? 's' : ''} in Main view`
   );
 }
 
@@ -234,14 +234,14 @@ export function setupFolderDropTarget(element: HTMLElement, targetFolderId: stri
     if (targetFolderId === 'favorites') {
       entry.isFavorite = true;
       (entry as any).dateModified = new Date().toISOString();
-      saveEntries(diskList);
+      saveEntry(entry);
       if (onDropSuccess) onDropSuccess();
       showToast(`Pinned "${entry.name}" to Favorites ⭐`);
     } else if (targetFolderId === 'unorganized') {
       const wasHidden = Boolean(entry.hiddenFromMain);
       syncLegacyFolderFields(entry, [], false);
       (entry as any).dateModified = new Date().toISOString();
-      saveEntries(diskList);
+      saveEntry(entry);
       if (onDropSuccess) onDropSuccess();
       showToast(
         wasHidden
@@ -259,7 +259,7 @@ export function setupFolderDropTarget(element: HTMLElement, targetFolderId: stri
       }
       syncLegacyFolderFields(entry, [...currentIds, targetFolderId], entry.hiddenFromMain);
       (entry as any).dateModified = new Date().toISOString();
-      saveEntries(diskList);
+      saveEntry(entry);
       if (onDropSuccess) onDropSuccess();
       showToast(`Added "${entry.name}" to ${folder ? folder.name : 'collection'} 📁`);
     }
@@ -271,8 +271,7 @@ export function deleteFolder(folderId: string, onFolderDeleted?: () => void): vo
   if (!folder) return;
   if (!confirm(`Delete collection "${folder.name}"? Websites inside will remain in your library (any site with no other collections will become unorganized and visible in Main).`)) return;
 
-  state.folders = state.folders.filter(f => f.id !== folderId);
-  saveFolders(state.folders);
+  deleteStoredFolder(folderId);
 
   try {
     if (typeof (window as any).__APP_SYNC_MANAGER__ !== 'undefined') {
@@ -281,15 +280,19 @@ export function deleteFolder(folderId: string, onFolderDeleted?: () => void): vo
   } catch (_) {}
 
   const diskList = getLatestStoredEntries();
+  const modifiedEntries: typeof diskList = [];
   diskList.forEach(e => {
     const currentIds = getEntryFolderIds(e);
     if (currentIds.includes(folderId)) {
       const nextIds = currentIds.filter(id => id !== folderId);
       syncLegacyFolderFields(e, nextIds, e.hiddenFromMain);
       (e as any).dateModified = new Date().toISOString();
+      modifiedEntries.push(e);
     }
   });
-  saveEntries(diskList);
+  if (modifiedEntries.length > 0) {
+    saveEntriesBatch(modifiedEntries);
+  }
 
   if (state.activeFolderId === folderId) {
     state.activeFolderId = 'all';

@@ -113,10 +113,32 @@ export async function idbPutEntry(entry: BookmarkEntry): Promise<void> {
     if (!entry.id) {
       entry.id = 'entry_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 9);
     }
-    const req = store.put(entry);
+    store.put(entry);
 
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+export async function idbPutEntriesBatch(entries: BookmarkEntry[]): Promise<void> {
+  if (!entries || entries.length === 0) return;
+  const db = await openAppDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_ENTRIES, 'readwrite');
+    const store = tx.objectStore(STORE_ENTRIES);
+    for (const entry of entries) {
+      if (entry) {
+        if (!entry.id) {
+          entry.id = 'entry_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 9);
+        }
+        store.put(entry);
+      }
+    }
+
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
   });
 }
 
@@ -125,10 +147,11 @@ export async function idbDeleteEntry(id: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_ENTRIES, 'readwrite');
     const store = tx.objectStore(STORE_ENTRIES);
-    const req = store.delete(id);
+    store.delete(id);
 
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
   });
 }
 
@@ -176,10 +199,32 @@ export async function idbPutFolder(folder: Folder): Promise<void> {
     if (!folder.id) {
       folder.id = 'folder_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 9);
     }
-    const req = store.put(folder);
+    store.put(folder);
 
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+export async function idbPutFoldersBatch(folders: Folder[]): Promise<void> {
+  if (!folders || folders.length === 0) return;
+  const db = await openAppDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_FOLDERS, 'readwrite');
+    const store = tx.objectStore(STORE_FOLDERS);
+    for (const folder of folders) {
+      if (folder) {
+        if (!folder.id) {
+          folder.id = 'folder_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 9);
+        }
+        store.put(folder);
+      }
+    }
+
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
   });
 }
 
@@ -188,10 +233,11 @@ export async function idbDeleteFolder(id: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_FOLDERS, 'readwrite');
     const store = tx.objectStore(STORE_FOLDERS);
-    const req = store.delete(id);
+    store.delete(id);
 
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
   });
 }
 

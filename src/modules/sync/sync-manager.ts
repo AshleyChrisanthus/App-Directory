@@ -37,7 +37,9 @@ export interface PendingPairingRequest {
 const CONFIG_STORAGE_KEY = 'appDirectory_sync_config_v1';
 
 const TOMBSTONES_STORAGE_KEY = 'appDirectory_sync_tombstones_v1';
+const DIRTY_STORAGE_KEY = 'appDirectory_sync_dirty_v1';
 const DEVICE_ID_KEY = 'appDirectory_device_id';
+const VISIBILITY_SYNC_COOLDOWN_MS = 60_000;
 const MAX_SYNC_ICON_DATA_URI_LENGTH = 32768; // 32 KB cap for non-custom inline icons during sync
 
 function prepareEntriesForSync(entries: BookmarkEntry[]): BookmarkEntry[] {
@@ -87,11 +89,34 @@ class SyncManager {
   private statusListeners: Array<(status: SyncStatus) => void> = [];
   private debounceTimer: any = null;
   private isSyncing = false;
+  private isDirty = false;
+  private dirtySeq = 0;
+  private lastSyncAttemptAt = 0;
   private pendingPairing: PendingPairingRequest | null = null;
 
   constructor() {
+    try {
+      this.isDirty = localStorage.getItem(DIRTY_STORAGE_KEY) === 'true';
+    } catch (_) {}
     this.loadConfig();
     this.setupLifecycleListeners();
+  }
+
+  markDirty(): void {
+    this.isDirty = true;
+    this.dirtySeq++;
+    try {
+      localStorage.setItem(DIRTY_STORAGE_KEY, 'true');
+    } catch (_) {}
+  }
+
+  private clearDirtyIfUnchanged(startDirtySeq: number): void {
+    if (this.dirtySeq === startDirtySeq) {
+      this.isDirty = false;
+      try {
+        localStorage.removeItem(DIRTY_STORAGE_KEY);
+      } catch (_) {}
+    }
   }
 
   // ── Device ID ──────────────────────────────────────────────
@@ -209,6 +234,7 @@ class SyncManager {
     this.saveLocalTombstones(tombstones);
 
     if (this.isConfigured()) {
+      this.markDirty();
       this.schedulePush();
     }
   }
@@ -278,9 +304,20 @@ class SyncManager {
     // Immediately push initial vault state to Cloudflare KV
     try {
       const adapter = createLockerAdapter(newConfig);
-      await adapter.put(vaultId, initialEnvelope);
+      if (typeof adapter.putWithMeta === 'function') {
+        const putRes = await adapter.putWithMeta(vaultId, initialEnvelope);
+        if (putRes.etag) newConfig.lastEtag = putRes.etag;
+        if (putRes.revision !== null && putRes.revision !== undefined) {
+          newConfig.lastRevision = putRes.revision;
+        }
+        this.saveConfig(newConfig);
+      } else {
+        await adapter.put(vaultId, initialEnvelope);
+      }
+      this.clearDirtyIfUnchanged(this.dirtySeq);
     } catch (err: any) {
       console.warn('[Sync] Initial vault push to Cloudflare KV failed:', err);
+      this.markDirty();
     }
 
     this.setStatus('synced', new Date());
@@ -411,7 +448,7 @@ class SyncManager {
   }
 
   // ── Sync Engine (Bi-Directional E2EE) ───────────────────────
-  async syncNow(): Promise<void> {
+  async syncNow(options?: { force?: boolean }): Promise<void> {
     if (!this.isConfigured() || !this.config) return;
     if (this.isSyncing) return;
 
@@ -421,18 +458,73 @@ class SyncManager {
     }
 
     this.isSyncing = true;
+    this.lastSyncAttemptAt = Date.now();
+    const startDirtySeq = this.dirtySeq;
     this.setStatus('syncing', this.config.lastSyncedAt ? new Date(this.config.lastSyncedAt) : null);
 
     try {
       const adapter = createLockerAdapter(this.config);
-      const remoteEnvelope = await adapter.get(this.config.vaultId);
+      const sendIfNoneMatch =
+        this.isDirty && this.config.lastRevision === undefined
+          ? null
+          : this.config.lastEtag || null;
+
+      let getStatus: 'ok' | 'not_modified' | 'not_found' = 'not_found';
+      let remoteEnvelope: any = null;
+      let remoteEtag: string | null = this.config.lastEtag || null;
+      let remoteRevision: number | undefined =
+        typeof this.config.lastRevision === 'number' ? this.config.lastRevision : undefined;
+
+      if (typeof adapter.getConditional === 'function') {
+        const res = await adapter.getConditional(this.config.vaultId, {
+          ifNoneMatch: sendIfNoneMatch
+        });
+        getStatus = res.status;
+        if (res.status === 'ok') {
+          remoteEnvelope = res.envelope;
+          remoteEtag = res.etag ?? remoteEtag;
+          if (typeof res.revision === 'number' && Number.isInteger(res.revision)) {
+            remoteRevision = res.revision;
+          } else if (
+            remoteEnvelope &&
+            typeof remoteEnvelope.revision === 'number' &&
+            Number.isInteger(remoteEnvelope.revision)
+          ) {
+            remoteRevision = remoteEnvelope.revision;
+          }
+        } else if (res.status === 'not_modified') {
+          remoteEtag = res.etag ?? remoteEtag;
+          if (typeof res.revision === 'number' && Number.isInteger(res.revision)) {
+            remoteRevision = res.revision;
+          }
+        }
+      } else {
+        remoteEnvelope = await adapter.get(this.config.vaultId);
+        getStatus = remoteEnvelope ? 'ok' : 'not_found';
+        if (
+          remoteEnvelope &&
+          typeof remoteEnvelope.revision === 'number' &&
+          Number.isInteger(remoteEnvelope.revision)
+        ) {
+          remoteRevision = remoteEnvelope.revision;
+        }
+      }
+
+      if (getStatus === 'not_modified') {
+        if (remoteEtag) this.config.lastEtag = remoteEtag;
+        if (remoteRevision !== undefined) this.config.lastRevision = remoteRevision;
+
+        if (!this.isDirty && !options?.force) {
+          const now = new Date();
+          this.config.lastSyncedAt = now.toISOString();
+          this.saveConfig(this.config);
+          this.setStatus('synced', now);
+          return;
+        }
+      }
 
       let remotePayload: DecryptedSyncPayload | null = null;
-      const remoteRevision =
-        remoteEnvelope && typeof remoteEnvelope.revision === 'number' && Number.isInteger(remoteEnvelope.revision)
-          ? remoteEnvelope.revision
-          : undefined;
-      if (remoteEnvelope) {
+      if (getStatus === 'ok' && remoteEnvelope) {
         try {
           remotePayload = await decryptPayload(remoteEnvelope, this.config.secretKey);
         } catch (decryptErr: any) {
@@ -447,29 +539,43 @@ class SyncManager {
       let mergedEntries = localEntries;
       let mergedFolders = localFolders;
       let mergedTombstones = localTombstones;
+      let needsPush = Boolean(options?.force || this.isDirty || getStatus === 'not_found');
 
       if (remotePayload) {
         const mergeResult = mergeSyncPayload(
           localEntries,
           localFolders,
           localTombstones,
-          remotePayload
+          remotePayload,
+          prepareEntriesForSync
         );
         mergedEntries = mergeResult.mergedEntries;
         mergedFolders = mergeResult.mergedFolders;
         mergedTombstones = mergeResult.mergedTombstones;
 
-        if (mergeResult.hasChanges) {
-          // Update local storage
-          await saveEntries(mergedEntries);
-          await saveFolders(mergedFolders);
+        if (mergeResult.localChanged) {
+          // Persist remote updates without re-scheduling a follow-up push
+          await saveEntries(mergedEntries, { skipPush: true });
+          await saveFolders(mergedFolders, { skipPush: true });
           this.saveLocalTombstones(mergedTombstones);
 
-          // Signal app to refresh views
           if (typeof (window as any).refreshAppDirectoryViews === 'function') {
             (window as any).refreshAppDirectoryViews();
           }
         }
+
+        needsPush = Boolean(options?.force || mergeResult.remoteChanged);
+      }
+
+      if (!needsPush) {
+        const now = new Date();
+        if (remoteEtag) this.config.lastEtag = remoteEtag;
+        if (remoteRevision !== undefined) this.config.lastRevision = remoteRevision;
+        this.config.lastSyncedAt = now.toISOString();
+        this.saveConfig(this.config);
+        this.clearDirtyIfUnchanged(startDirtySeq);
+        this.setStatus('synced', now);
+        return;
       }
 
       // Encrypt and push merged state back to cloud
@@ -491,11 +597,20 @@ class SyncManager {
         encryptedEnvelope.expectedRevision = remoteRevision;
       }
 
-      await adapter.put(this.config.vaultId, encryptedEnvelope);
+      if (typeof adapter.putWithMeta === 'function') {
+        const putRes = await adapter.putWithMeta(this.config.vaultId, encryptedEnvelope);
+        if (putRes.etag) this.config.lastEtag = putRes.etag;
+        if (typeof putRes.revision === 'number' && Number.isInteger(putRes.revision)) {
+          this.config.lastRevision = putRes.revision;
+        }
+      } else {
+        await adapter.put(this.config.vaultId, encryptedEnvelope);
+      }
 
       const now = new Date();
       this.config.lastSyncedAt = now.toISOString();
       this.saveConfig(this.config);
+      this.clearDirtyIfUnchanged(startDirtySeq);
       this.setStatus('synced', now);
     } catch (err: any) {
       console.warn('[Sync] Sync failed:', err);
@@ -536,6 +651,9 @@ class SyncManager {
 
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && this.isConfigured()) {
+        if (!this.isDirty && Date.now() - this.lastSyncAttemptAt < VISIBILITY_SYNC_COOLDOWN_MS) {
+          return;
+        }
         this.syncNow().catch(() => {});
       }
     });

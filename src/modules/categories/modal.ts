@@ -1,6 +1,6 @@
 import { CAT_COLORS_KEY } from '../../core/constants';
 import { state } from '../../core/state';
-import { getLatestStoredEntries, saveEntries } from '../../core/storage';
+import { getLatestStoredEntries, saveEntriesBatch } from '../../core/storage';
 import { escapeHtml, showToast } from '../../utils/dom';
 import { getCategoryTagStyle } from '../theme/theme';
 import { getUsedCategories } from './manager';
@@ -44,7 +44,7 @@ export function renameCategory(oldName: string, newName: string, onUpdate?: () =
   if (!newName || newName === oldName) return;
 
   const diskList = getLatestStoredEntries();
-  let updated = 0;
+  const modifiedEntries: typeof diskList = [];
   diskList.forEach(entry => {
     const idx = (entry.categories || []).indexOf(oldName);
     if (idx !== -1) {
@@ -54,10 +54,11 @@ export function renameCategory(oldName: string, newName: string, onUpdate?: () =
         entry.categories[idx] = newName;
       }
       (entry as any).dateModified = new Date().toISOString();
-      updated++;
+      modifiedEntries.push(entry);
     }
   });
 
+  const updated = modifiedEntries.length;
   if (updated > 0) {
     if (state.selectedFilterCategories.has(oldName)) {
       state.selectedFilterCategories.delete(oldName);
@@ -68,7 +69,7 @@ export function renameCategory(oldName: string, newName: string, onUpdate?: () =
       delete state.categoryColors[oldName.toLowerCase()];
       localStorage.setItem(CAT_COLORS_KEY, JSON.stringify(state.categoryColors));
     }
-    saveEntries(diskList);
+    saveEntriesBatch(modifiedEntries);
     const cb = onUpdate || catModalUpdateCallback;
     if (cb) cb();
     showToast(`Renamed "${oldName}" → "${newName}" (${updated} site${updated !== 1 ? 's' : ''} updated)`);
@@ -80,9 +81,13 @@ export function deleteCategory(catName: string, onUpdate?: () => void): void {
   const count = diskList.filter(e => (e.categories || []).includes(catName)).length;
   if (!confirm(`Remove "${catName}" from ${count} site${count !== 1 ? 's' : ''}?`)) return;
 
+  const modifiedEntries: typeof diskList = [];
   diskList.forEach(entry => {
-    entry.categories = (entry.categories || []).filter(c => c !== catName);
-    (entry as any).dateModified = new Date().toISOString();
+    if ((entry.categories || []).includes(catName)) {
+      entry.categories = (entry.categories || []).filter(c => c !== catName);
+      (entry as any).dateModified = new Date().toISOString();
+      modifiedEntries.push(entry);
+    }
   });
 
   if (state.categoryColors[catName.toLowerCase()]) {
@@ -91,7 +96,9 @@ export function deleteCategory(catName: string, onUpdate?: () => void): void {
   }
 
   state.selectedFilterCategories.delete(catName);
-  saveEntries(diskList);
+  if (modifiedEntries.length > 0) {
+    saveEntriesBatch(modifiedEntries);
+  }
   const cb = onUpdate || catModalUpdateCallback;
   if (cb) cb();
   showToast(`Deleted category "${catName}"`);

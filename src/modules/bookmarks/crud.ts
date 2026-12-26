@@ -1,7 +1,7 @@
 import type { BookmarkEntry } from '../../types';
 import { state } from '../../core/state';
 import { STORAGE_KEY } from '../../core/constants';
-import { getLatestStoredEntries, saveEntries, notifyOtherTabs, normalizeVisitCount } from '../../core/storage';
+import { getLatestStoredEntries, saveEntry, deleteStoredEntry, notifyOtherTabs, normalizeVisitCount } from '../../core/storage';
 import {
   escapeHtml,
   showToast,
@@ -411,7 +411,7 @@ export async function addEntry(data: {
   const diskList = getLatestStoredEntries();
   diskList.push(entry);
   state.entries = diskList;
-  saveEntries(diskList);
+  saveEntry(entry);
   if (onUpdate) onUpdate();
   showToast(`"${entry.name}" added!`);
 
@@ -425,7 +425,7 @@ export async function addEntry(data: {
       if (target) {
         target.iconUrl = permanentDataUrl;
         delete target.icon;
-        saveEntries(latest);
+        saveEntry(target);
         // In-place DOM update (avoids full grid destroy & flash)
         const grid = document.getElementById('grid');
         const card = grid ? grid.querySelector(`.card[data-id="${entry.id}"]`) : null;
@@ -508,7 +508,7 @@ export async function updateEntry(id: string, data: {
 
   const finalTarget: BookmarkEntry = target;
   state.entries = diskList;
-  saveEntries(diskList);
+  saveEntry(finalTarget);
   if (onUpdate) onUpdate();
   showToast(`"${finalTarget.name}" updated!`);
 
@@ -527,7 +527,7 @@ export async function updateEntry(id: string, data: {
       if (item) {
         item.iconUrl = permanentDataUrl;
         delete item.icon;
-        saveEntries(latest);
+        saveEntry(item);
         const grid = document.getElementById('grid');
         const card = grid ? grid.querySelector(`.card[data-id="${id}"]`) : null;
         if (card) {
@@ -551,9 +551,7 @@ export function deleteEntry(id: string, onUpdate?: () => void): void {
     updatePendingIconsUI();
   }
 
-  const diskList = getLatestStoredEntries();
-  const filtered = diskList.filter(e => e.id !== id);
-  saveEntries(filtered);
+  deleteStoredEntry(id);
 
   try {
     if (typeof (window as any).__APP_SYNC_MANAGER__ !== 'undefined') {
@@ -571,7 +569,7 @@ export function toggleFavorite(id: string, onUpdate?: () => void): void {
   if (!entry) return;
   entry.isFavorite = !entry.isFavorite;
   (entry as any).dateModified = new Date().toISOString();
-  saveEntries(diskList);
+  saveEntry(entry);
   if (onUpdate) onUpdate();
 }
 
@@ -591,7 +589,7 @@ export function toggleHiddenFromMain(id: string, onUpdate?: () => void): void {
   const nextHidden = !entry.hiddenFromMain;
   syncLegacyFolderFields(entry, folderIds, nextHidden);
   entry.dateModified = new Date().toISOString();
-  saveEntries(diskList);
+  saveEntry(entry);
   if (onUpdate) onUpdate();
   showToast(
     nextHidden
@@ -617,7 +615,7 @@ export function removeEntryFromCollection(
   const wasHidden = Boolean(entry.hiddenFromMain);
   syncLegacyFolderFields(entry, remainingIds, wasHidden);
   entry.dateModified = new Date().toISOString();
-  saveEntries(diskList);
+  saveEntry(entry);
   if (onUpdate) onUpdate();
 
   const folder = state.folders.find(f => f.id === folderId);
@@ -641,7 +639,7 @@ export function visitEntry(id: string, onUpdate?: () => void): void {
   entry.visitCount = normalizeVisitCount(entry.visitCount) + 1;
   entry.lastVisited = new Date().toISOString();
   (entry as any).dateModified = new Date().toISOString();
-  saveEntries(diskList);
+  saveEntry(entry);
   window.open(safeUrl, '_blank', 'noopener,noreferrer');
   if (onUpdate) onUpdate();
 }

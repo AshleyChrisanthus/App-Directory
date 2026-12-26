@@ -14,16 +14,97 @@ export function pruneTombstones(tombstones: SyncTombstone[]): SyncTombstone[] {
   });
 }
 
+function entriesEqual(a: BookmarkEntry, b: BookmarkEntry): boolean {
+  const aIcon = a.iconUrl || a.icon || '';
+  const bIcon = b.iconUrl || b.icon || '';
+  const aUrl = sanitizeHttpUrl(a.url) || a.url || '';
+  const bUrl = sanitizeHttpUrl(b.url) || b.url || '';
+  const aHealth = a.health ? `${a.health.status}|${a.health.code ?? ''}|${a.health.error ?? ''}|${a.health.lastChecked ?? ''}` : '';
+  const bHealth = b.health ? `${b.health.status}|${b.health.code ?? ''}|${b.health.error ?? ''}|${b.health.lastChecked ?? ''}` : '';
+  return (
+    a.id === b.id &&
+    a.name === b.name &&
+    aUrl === bUrl &&
+    JSON.stringify(getEntryFolderIds(a)) === JSON.stringify(getEntryFolderIds(b)) &&
+    Boolean(a.hiddenFromMain) === Boolean(b.hiddenFromMain) &&
+    Boolean(a.isFavorite) === Boolean(b.isFavorite) &&
+    (a.description || '') === (b.description || '') &&
+    ((a as any).dateModified || '') === ((b as any).dateModified || '') &&
+    JSON.stringify(a.categories || []) === JSON.stringify(b.categories || []) &&
+    normalizeVisitCount(a.visitCount) === normalizeVisitCount(b.visitCount) &&
+    (a.lastVisited || '') === (b.lastVisited || '') &&
+    aIcon === bIcon &&
+    aHealth === bHealth
+  );
+}
+
+function foldersEqual(a: Folder, b: Folder): boolean {
+  return (
+    a.id === b.id &&
+    a.name === b.name &&
+    (a.icon || '') === (b.icon || '') &&
+    (a.color || '') === (b.color || '') &&
+    ((a as any).dateModified || '') === ((b as any).dateModified || '')
+  );
+}
+
+function entrySetsEqual(
+  aList: BookmarkEntry[],
+  bList: BookmarkEntry[]
+): boolean {
+  if (aList.length !== bList.length) return false;
+  const bMap = new Map<string, BookmarkEntry>();
+  for (const b of bList) {
+    if (b && b.id) bMap.set(b.id, b);
+  }
+  if (bMap.size !== aList.length) return false;
+  for (const a of aList) {
+    const b = bMap.get(a.id);
+    if (!b || !entriesEqual(a, b)) return false;
+  }
+  return true;
+}
+
+function folderSetsEqual(aList: Folder[], bList: Folder[]): boolean {
+  if (aList.length !== bList.length) return false;
+  const bMap = new Map<string, Folder>();
+  for (const b of bList) {
+    if (b && b.id) bMap.set(b.id, b);
+  }
+  if (bMap.size !== aList.length) return false;
+  for (const a of aList) {
+    const b = bMap.get(a.id);
+    if (!b || !foldersEqual(a, b)) return false;
+  }
+  return true;
+}
+
+function tombstoneSetsEqual(aList: SyncTombstone[], bList: SyncTombstone[]): boolean {
+  if (aList.length !== bList.length) return false;
+  const bMap = new Map<string, string>();
+  for (const b of bList) {
+    if (b && b.id) bMap.set(b.id, b.deletedAt);
+  }
+  if (bMap.size !== aList.length) return false;
+  for (const a of aList) {
+    if (bMap.get(a.id) !== a.deletedAt) return false;
+  }
+  return true;
+}
+
 export function mergeSyncPayload(
   localEntries: BookmarkEntry[],
   localFolders: Folder[],
   localTombstones: SyncTombstone[],
-  remotePayload: DecryptedSyncPayload
+  remotePayload: DecryptedSyncPayload,
+  canonicalizeEntriesForRemote?: (entries: BookmarkEntry[]) => BookmarkEntry[]
 ): {
   mergedEntries: BookmarkEntry[];
   mergedFolders: Folder[];
   mergedTombstones: SyncTombstone[];
   hasChanges: boolean;
+  localChanged: boolean;
+  remoteChanged: boolean;
 } {
   // 1. Merge and prune tombstones
   const tombstoneMap = new Map<string, SyncTombstone>();
@@ -100,7 +181,6 @@ export function mergeSyncPayload(
       folderMap.set(folder.id, folder);
     } else {
       const current = folderMap.get(folder.id)!;
-      // Prefer non-empty or newer folder properties
       folderMap.set(folder.id, {
         ...current,
         ...folder
@@ -113,45 +193,30 @@ export function mergeSyncPayload(
 
   const mergedFolders = Array.from(folderMap.values());
 
-  // 4. Check if anything actually changed from local
-  const hasEntriesChanged =
-    mergedEntries.length !== localEntries.length ||
-    mergedEntries.some((e, i) => {
-      const loc = localEntries[i];
-      if (!loc) return true;
-      return (
-        loc.id !== e.id ||
-        loc.name !== e.name ||
-        loc.url !== e.url ||
-        JSON.stringify(getEntryFolderIds(loc)) !== JSON.stringify(getEntryFolderIds(e)) ||
-        Boolean(loc.hiddenFromMain) !== Boolean(e.hiddenFromMain) ||
-        loc.isFavorite !== e.isFavorite ||
-        loc.description !== e.description ||
-        (loc as any).dateModified !== (e as any).dateModified ||
-        JSON.stringify(loc.categories || []) !== JSON.stringify(e.categories || [])
-      );
-    });
+  // 4. Order-independent comparison against local state and remote state
+  const localChanged =
+    !entrySetsEqual(mergedEntries, localEntries) ||
+    !folderSetsEqual(mergedFolders, localFolders) ||
+    !tombstoneSetsEqual(mergedTombstones, localTombstones);
 
-  const hasFoldersChanged =
-    mergedFolders.length !== localFolders.length ||
-    mergedFolders.some((f, i) => {
-      const loc = localFolders[i];
-      if (!loc) return true;
-      return (
-        loc.id !== f.id ||
-        loc.name !== f.name ||
-        loc.icon !== f.icon ||
-        loc.color !== f.color ||
-        (loc as any).dateModified !== (f as any).dateModified
-      );
-    });
+  const remoteEntriesComparable = canonicalizeEntriesForRemote
+    ? canonicalizeEntriesForRemote(mergedEntries)
+    : mergedEntries;
+  const remoteEntries = remotePayload.entries || [];
+  const remoteFolders = remotePayload.folders || [];
+  const remoteTombstones = remotePayload.tombstones || [];
 
-  const hasTombstonesChanged = mergedTombstones.length !== localTombstones.length;
+  const remoteChanged =
+    !entrySetsEqual(remoteEntriesComparable, remoteEntries) ||
+    !folderSetsEqual(mergedFolders, remoteFolders) ||
+    !tombstoneSetsEqual(mergedTombstones, remoteTombstones);
 
   return {
     mergedEntries,
     mergedFolders,
     mergedTombstones,
-    hasChanges: hasEntriesChanged || hasFoldersChanged || hasTombstonesChanged
+    hasChanges: localChanged,
+    localChanged,
+    remoteChanged
   };
 }

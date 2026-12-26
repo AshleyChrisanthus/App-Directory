@@ -13,7 +13,20 @@ export interface SyncConfig {
   supabaseAnonKey?: string;
   autoSync: boolean;
   lastSyncedAt?: string;
+  lastEtag?: string;
+  lastRevision?: number;
   deviceId: string;
+}
+
+export type CloudGetResult =
+  | { status: 'ok'; envelope: EncryptedVaultEnvelope; etag?: string | null; revision?: number | null }
+  | { status: 'not_modified'; etag?: string | null; revision?: number | null }
+  | { status: 'not_found' };
+
+export interface CloudPutResult {
+  ok: boolean;
+  etag?: string | null;
+  revision?: number | null;
 }
 
 export interface EncryptedVaultEnvelope {

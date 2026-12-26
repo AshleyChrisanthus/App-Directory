@@ -1,47 +1,76 @@
 /**
- * Standalone Reference Cloudflare Worker for App Directory E2EE Cloud Sync
- *
- * Provides zero-knowledge storage for encrypted AES-GCM envelopes with:
- * - Per-vault Bearer token authentication (SHA-256 hash stored, constant-time verified)
- * - Strict high-entropy vaultId validation
- * - Explicit CORS origin allowlist (set env.ALLOWED_ORIGINS comma-separated)
- * - 1 MiB request body limit before JSON parsing
- * - Optimistic concurrency checks (If-Match header or expectedRevision field)
+ * Shared Cloudflare Worker for E2EE Cloud Sync
+ * (App Directory, BingeLog, Finance/Expense Tracker, youtube-cust-subs, Uni-Dash)
  *
  * Prerequisites in Cloudflare Dashboard:
- * 1. Create a KV Namespace named: SYNC_VAULTS
- * 2. Bind KV Namespace to variable: SYNC_VAULTS
- * 3. Optional: Set ALLOWED_ORIGINS env var (defaults to https://smooth-harbor-jsy6.here.now)
- * 4. Deploy this worker script!
+ * 1. KV Namespace bound to: SYNC_VAULTS
+ * 2. Optional env vars:
+ *    - ALLOWED_ORIGINS:       Comma-separated extra/override https origins
+ *    - ALLOWED_EXTENSION_IDS: Comma-separated Chrome extension IDs (optional)
+ *    - REQUIRE_AUTH:          Set to "true" once all 5 apps send HKDF Bearer tokens
+ *    - ALLOW_FILE_ORIGIN:     Defaults to "true" (for standalone file:// Uni-Dash); set "false" to disable
  */
+
+const DEFAULT_ALLOWED_ORIGINS = [
+  'https://smooth-harbor-jsy6.here.now', // App Directory
+  'https://scarlet-oyster-rs75.here.now', // BingeLog (current)
+  'https://oaken-lasso-3vh8.here.now',    // BingeLog (legacy)
+  'https://waxen-acorn-7854.here.now'     // Finance / Expense Tracker
+];
 
 const VAULT_ID_REGEX = /^[A-Za-z0-9_-]{32,64}$/;
 const MAX_BODY_BYTES = 24 * 1024 * 1024; // 24 MiB (just under Cloudflare KV's 25 MiB limit)
-const DEFAULT_ALLOWED_ORIGINS = ['https://smooth-harbor-jsy6.here.now'];
 const VAULT_TTL_SECONDS = 60 * 60 * 24 * 180; // 180 days
 
-function getAllowedOrigins(env) {
-  const configured = typeof env?.ALLOWED_ORIGINS === 'string' ? env.ALLOWED_ORIGINS : '';
-  if (!configured.trim()) {
-    return new Set(DEFAULT_ALLOWED_ORIGINS);
+function isOriginAllowed(reqOrigin, env) {
+  if (!reqOrigin) return false;
+
+  // Allow standalone file:// apps (e.g. Uni-Dash index.html) unless explicitly disabled
+  if (reqOrigin === 'null') {
+    return String(env?.ALLOW_FILE_ORIGIN ?? 'true').toLowerCase() !== 'false';
   }
-  return new Set(
+
+  // Allow Chrome extensions (e.g. youtube-cust-subs)
+  if (reqOrigin.startsWith('chrome-extension://')) {
+    const extAllow = typeof env?.ALLOWED_EXTENSION_IDS === 'string' ? env.ALLOWED_EXTENSION_IDS.trim() : '';
+    if (!extAllow) return true;
+    const id = reqOrigin.slice('chrome-extension://'.length).replace(/\/+$/, '');
+    return extAllow.split(',').map((s) => s.trim()).includes(id);
+  }
+
+  // Check exact hosted allowlist
+  const configured = typeof env?.ALLOWED_ORIGINS === 'string' ? env.ALLOWED_ORIGINS.trim() : '';
+  const allowSet = new Set(
     configured
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean)
+      ? configured.split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean)
+      : DEFAULT_ALLOWED_ORIGINS
   );
+  if (allowSet.has(reqOrigin)) return true;
+
+  // Allow local dev loopback (http://localhost:<port> / http://127.0.0.1:<port>)
+  try {
+    const parsed = new URL(reqOrigin);
+    if (
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    ) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+
+  return false;
 }
 
 function buildCorsHeaders(request, env, isPreflight = false) {
   const reqOrigin = request.headers.get('Origin');
-  const allowed = getAllowedOrigins(env);
   const headers = {
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-App-Client, If-Match',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-App-Client, If-None-Match, If-Match',
     'Access-Control-Expose-Headers': 'ETag, X-Vault-Version'
   };
 
-  if (reqOrigin && allowed.has(reqOrigin)) {
+  if (reqOrigin && isOriginAllowed(reqOrigin, env)) {
     headers['Access-Control-Allow-Origin'] = reqOrigin;
     headers['Vary'] = 'Origin';
   }
@@ -63,6 +92,40 @@ function jsonResponse(body, status, corsHeaders, extraHeaders = {}) {
   });
 }
 
+async function sha256Hex(text) {
+  const bytes = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function computeSha256Etag(text) {
+  return `"${await sha256Hex(text)}"`;
+}
+
+function normalizeEtagToken(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/^W\//i, '')
+    .replace(/^"+|"+$/g, '');
+}
+
+function etagMatches(headerVal, currentEtag) {
+  if (!headerVal || !currentEtag) return false;
+  const target = normalizeEtagToken(currentEtag);
+  if (!target) return false;
+  return headerVal
+    .split(',')
+    .map((part) => part.trim())
+    .some((part) => part === '*' || normalizeEtagToken(part) === target);
+}
+
+function parseVersionTag(headerVal) {
+  if (!headerVal || typeof headerVal !== 'string') return null;
+  const cleaned = normalizeEtagToken(headerVal);
+  const m = cleaned.match(/^v?(\d+)$/i);
+  return m ? Number.parseInt(m[1], 10) : null;
+}
+
 function extractBearerToken(request) {
   const auth = request.headers.get('Authorization') || '';
   const match = auth.match(/^Bearer\s+(\S+)$/i);
@@ -70,14 +133,6 @@ function extractBearerToken(request) {
   const token = match[1].trim();
   if (token.length < 16 || token.length > 256) return null;
   return token;
-}
-
-async function sha256Hex(input) {
-  const data = new TextEncoder().encode(input);
-  const digest = await crypto.subtle.digest('SHA-256', data);
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
 }
 
 function timingSafeEqualHex(a, b) {
@@ -91,12 +146,16 @@ function timingSafeEqualHex(a, b) {
   return diff === 0;
 }
 
-function parseIfMatchVersion(headerVal) {
-  if (!headerVal || typeof headerVal !== 'string') return null;
-  const cleaned = headerVal.trim().replace(/^W\//i, '').replace(/^"+|"+$/g, '');
-  const m = cleaned.match(/^v?(\d+)$/i);
-  if (!m) return null;
-  return Number.parseInt(m[1], 10);
+async function readKvVault(env, kvKey) {
+  if (typeof env.SYNC_VAULTS.getWithMetadata === 'function') {
+    const entry = await env.SYNC_VAULTS.getWithMetadata(kvKey);
+    return {
+      raw: entry?.value ?? null,
+      meta: entry?.metadata && typeof entry.metadata === 'object' ? entry.metadata : {}
+    };
+  }
+  const raw = await env.SYNC_VAULTS.get(kvKey);
+  return { raw: raw ?? null, meta: {} };
 }
 
 export default {
@@ -113,7 +172,7 @@ export default {
 
     const corsHeaders = buildCorsHeaders(request, env, false);
 
-    // Health check route
+    // Health check route (used by Finance Tracker probeEndpoint)
     if (url.pathname === '/api/health' && request.method === 'GET') {
       return jsonResponse({ ok: true, service: 'e2ee-sync-worker' }, 200, corsHeaders);
     }
@@ -129,8 +188,9 @@ export default {
       return jsonResponse({ error: 'Invalid vault identifier' }, 400, corsHeaders);
     }
 
+    const requireAuthGlobally = String(env?.REQUIRE_AUTH || '').toLowerCase() === 'true';
     const token = extractBearerToken(request);
-    if (!token) {
+    if (requireAuthGlobally && !token) {
       return jsonResponse(
         { error: 'Missing or invalid Authorization bearer token' },
         401,
@@ -139,29 +199,65 @@ export default {
       );
     }
 
-    const presentedHash = await sha256Hex(token);
+    const presentedHash = token ? await sha256Hex(token) : null;
     const kvKey = `vault:${vaultId}`;
 
     try {
       if (request.method === 'GET') {
-        const raw = await env.SYNC_VAULTS.get(kvKey);
+        const { raw, meta } = await readKvVault(env, kvKey);
         if (!raw) {
           return jsonResponse({ error: 'Vault not found' }, 404, corsHeaders);
         }
 
-        const stored = JSON.parse(raw);
-        if (!stored || !stored.authHash || !timingSafeEqualHex(presentedHash, stored.authHash)) {
-          return jsonResponse({ error: 'Forbidden' }, 403, corsHeaders);
+        // Enforce auth if this vault is bound (before ETag / 304 checks)
+        if (meta.authHash) {
+          if (!presentedHash) {
+            return jsonResponse(
+              { error: 'Missing or invalid Authorization bearer token' },
+              401,
+              corsHeaders,
+              { 'WWW-Authenticate': 'Bearer' }
+            );
+          }
+          if (!timingSafeEqualHex(presentedHash, meta.authHash)) {
+            return jsonResponse({ error: 'Forbidden' }, 403, corsHeaders);
+          }
         }
 
-        const version = Number.isInteger(stored.version) ? stored.version : 1;
-        const envelope = stored.envelope && typeof stored.envelope === 'object' ? stored.envelope : stored;
-        return jsonResponse(
-          { ...envelope, revision: version },
-          200,
-          corsHeaders,
-          { ETag: `"v${version}"`, 'X-Vault-Version': String(version) }
-        );
+        const version = Number.isInteger(meta.version) ? meta.version : 1;
+        const etag = meta.etag || (await computeSha256Etag(raw));
+
+        // Opt-in 304 Not Modified (used by BingeLog)
+        const ifNoneMatch = request.headers.get('If-None-Match');
+        if (ifNoneMatch && etagMatches(ifNoneMatch, etag)) {
+          return new Response(null, {
+            status: 304,
+            headers: {
+              ...corsHeaders,
+              ETag: etag,
+              'X-Vault-Version': String(version)
+            }
+          });
+        }
+
+        let responseBody = raw;
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') {
+            responseBody = JSON.stringify({ ...parsed, revision: version });
+          }
+        } catch {
+          responseBody = raw;
+        }
+
+        return new Response(responseBody, {
+          status: 200,
+          headers: {
+            ...corsHeaders,
+            ETag: etag,
+            'X-Vault-Version': String(version)
+          }
+        });
       }
 
       if (request.method === 'PUT') {
@@ -197,58 +293,107 @@ export default {
         }
 
         const { expectedRevision, revision: _ignoredRev, ...cleanEnvelope } = incoming;
-        const existingRaw = await env.SYNC_VAULTS.get(kvKey);
+        const { raw: existingRaw, meta: existingMeta } = await readKvVault(env, kvKey);
+
         let nextVersion = 1;
+        let boundAuthHash = presentedHash;
 
         if (existingRaw) {
-          const existing = JSON.parse(existingRaw);
-          if (!existing || !existing.authHash || !timingSafeEqualHex(presentedHash, existing.authHash)) {
-            return jsonResponse({ error: 'Forbidden' }, 403, corsHeaders);
+          const currentVersion = Number.isInteger(existingMeta.version) ? existingMeta.version : 1;
+          const currentEtag = existingMeta.etag || (await computeSha256Etag(existingRaw));
+
+          if (existingMeta.authHash) {
+            if (!presentedHash) {
+              return jsonResponse(
+                { error: 'Missing or invalid Authorization bearer token' },
+                401,
+                corsHeaders,
+                { 'WWW-Authenticate': 'Bearer' }
+              );
+            }
+            if (!timingSafeEqualHex(presentedHash, existingMeta.authHash)) {
+              return jsonResponse({ error: 'Forbidden' }, 403, corsHeaders);
+            }
+            boundAuthHash = existingMeta.authHash;
+          } else if (presentedHash) {
+            // Auto-migrate legacy vault on first authenticated write
+            boundAuthHash = presentedHash;
           }
 
-          const currentVersion = Number.isInteger(existing.version) ? existing.version : 1;
-          const ifMatchVersion = parseIfMatchVersion(request.headers.get('If-Match'));
-          const bodyExpected =
-            typeof expectedRevision === 'number' && Number.isInteger(expectedRevision)
-              ? expectedRevision
-              : null;
-          const expected = ifMatchVersion !== null ? ifMatchVersion : bodyExpected;
+          // Optimistic concurrency check
+          const ifMatchHeader = request.headers.get('If-Match');
+          const hasExpectedRev = typeof expectedRevision === 'number' && Number.isInteger(expectedRevision);
 
-          if (expected === null || expected !== currentVersion) {
+          if (ifMatchHeader) {
+            const matchesEtag = etagMatches(ifMatchHeader, currentEtag);
+            const ifMatchVer = parseVersionTag(ifMatchHeader);
+            const matchesVer = ifMatchVer !== null && ifMatchVer === currentVersion;
+            if (!matchesEtag && !matchesVer) {
+              return jsonResponse(
+                { error: 'Version conflict', currentVersion },
+                409,
+                corsHeaders,
+                { ETag: currentEtag, 'X-Vault-Version': String(currentVersion) }
+              );
+            }
+          } else if (hasExpectedRev) {
+            if (expectedRevision !== currentVersion) {
+              return jsonResponse(
+                { error: 'Version conflict', currentVersion },
+                409,
+                corsHeaders,
+                { ETag: currentEtag, 'X-Vault-Version': String(currentVersion) }
+              );
+            }
+          } else if (existingMeta.authHash) {
             return jsonResponse(
-              { error: 'Version conflict', currentVersion },
+              { error: 'Version conflict: missing If-Match or expectedRevision', currentVersion },
               409,
               corsHeaders,
-              { ETag: `"v${currentVersion}"`, 'X-Vault-Version': String(currentVersion) }
+              { ETag: currentEtag, 'X-Vault-Version': String(currentVersion) }
             );
           }
 
           nextVersion = currentVersion + 1;
         }
 
-        const updatedAt = new Date().toISOString();
-        const record = {
-          authHash: presentedHash,
+        const bodyStr = JSON.stringify(cleanEnvelope);
+        const etag = await computeSha256Etag(bodyStr);
+        const metadata = {
+          etag,
           version: nextVersion,
-          updatedAt,
-          envelope: cleanEnvelope
+          ...(boundAuthHash ? { authHash: boundAuthHash } : {})
         };
 
-        await env.SYNC_VAULTS.put(kvKey, JSON.stringify(record), {
-          expirationTtl: VAULT_TTL_SECONDS
+        await env.SYNC_VAULTS.put(kvKey, bodyStr, {
+          expirationTtl: VAULT_TTL_SECONDS,
+          metadata
         });
 
         return jsonResponse(
-          { success: true, vaultId, version: nextVersion, updatedAt },
+          {
+            success: true,
+            vaultId,
+            version: nextVersion,
+            updatedAt: new Date().toISOString(),
+            etag
+          },
           200,
-          corsHeaders,
-          { ETag: `"v${nextVersion}"`, 'X-Vault-Version': String(nextVersion) }
+          {
+            ...corsHeaders,
+            ETag: etag,
+            'X-Vault-Version': String(nextVersion)
+          }
         );
       }
 
       return jsonResponse({ error: 'Method not allowed' }, 405, corsHeaders);
     } catch (err) {
-      return jsonResponse({ error: err?.message || 'Internal error' }, 500, corsHeaders);
+      return jsonResponse(
+        { error: err instanceof Error ? err.message : String(err) },
+        500,
+        corsHeaders
+      );
     }
   }
 };
