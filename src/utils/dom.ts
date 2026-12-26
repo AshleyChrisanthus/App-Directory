@@ -166,6 +166,57 @@ export function getDomain(url?: string | null): string {
   }
 }
 
+export interface DebouncedFunction<T extends (...args: any[]) => void> {
+  (...args: Parameters<T>): void;
+  cancel: () => void;
+  flush: () => void;
+}
+
+export function debounce<T extends (...args: any[]) => void>(
+  fn: T,
+  delayMs: number
+): DebouncedFunction<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let lastArgs: Parameters<T> | null = null;
+
+  const debounced = ((...args: Parameters<T>) => {
+    lastArgs = args;
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
+    timer = setTimeout(() => {
+      timer = null;
+      const argsToRun = lastArgs;
+      lastArgs = null;
+      if (argsToRun !== null) {
+        fn(...argsToRun);
+      }
+    }, delayMs);
+  }) as DebouncedFunction<T>;
+
+  debounced.cancel = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    lastArgs = null;
+  };
+
+  debounced.flush = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+      const argsToRun = lastArgs;
+      lastArgs = null;
+      if (argsToRun !== null) {
+        fn(...argsToRun);
+      }
+    }
+  };
+
+  return debounced;
+}
+
 export function getFaviconUrl(url?: string | null): string {
   if (!url) return '';
   try {

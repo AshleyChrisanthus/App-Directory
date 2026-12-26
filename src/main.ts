@@ -1,7 +1,7 @@
 import { state } from './core/state';
 import { initStorage, reloadFromStorage, onBroadcastMessage, notifyOtherTabs } from './core/storage';
 import { PIN_FAVORITES_KEY, FILTER_MODE_KEY } from './core/constants';
-import { showToast, sanitizeHttpUrl } from './utils/dom';
+import { showToast, sanitizeHttpUrl, debounce } from './utils/dom';
 import { isUserCollectionId } from './utils/collections';
 
 // Theme & Navigation
@@ -347,7 +347,6 @@ function handleSubmit(e: Event): void {
   }
 
   closeModal();
-  render();
 }
 
 // ── Event Listeners ──────────────────────────────────────
@@ -473,20 +472,27 @@ if (catFilterBtn && catFilterDropdown) {
   }
 
   if (catFilterSearchInput) {
+    const debouncedCatSearch = debounce(() => {
+      populateCategories(renderCardsOnly);
+    }, 150);
+
     catFilterSearchInput.addEventListener('input', () => {
       catFilterHighlightedIndex = -1;
-      populateCategories(renderCardsOnly);
+      debouncedCatSearch();
     });
     catFilterSearchInput.addEventListener('keydown', (e: KeyboardEvent) => {
-      const items = getCatFilterNavigableItems();
       if (e.key === 'ArrowDown') {
         e.preventDefault();
+        debouncedCatSearch.flush();
         setCatFilterHighlight(catFilterHighlightedIndex + 1);
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
+        debouncedCatSearch.flush();
         setCatFilterHighlight(catFilterHighlightedIndex - 1);
       } else if (e.key === 'Enter') {
         e.preventDefault();
+        debouncedCatSearch.flush();
+        const items = getCatFilterNavigableItems();
         const target = (catFilterHighlightedIndex >= 0 && items[catFilterHighlightedIndex])
           ? items[catFilterHighlightedIndex]
           : (items.length === 1 ? items[0] : null);
@@ -498,20 +504,25 @@ if (catFilterBtn && catFilterDropdown) {
           }
         }
       } else if (e.key === 'Escape') {
+        debouncedCatSearch.cancel();
         catFilterSearchInput.value = '';
         populateCategories(renderCardsOnly);
         catFilterDropdown.classList.remove('open');
       }
     });
-  }
 
-  if (catFilterSearchClearBtn) {
-    catFilterSearchClearBtn.addEventListener('click', (e: MouseEvent) => {
-      e.stopPropagation();
-      if (catFilterSearchInput) {
+    if (catFilterSearchClearBtn) {
+      catFilterSearchClearBtn.addEventListener('click', (e: MouseEvent) => {
+        e.stopPropagation();
+        debouncedCatSearch.cancel();
         catFilterSearchInput.value = '';
         catFilterSearchInput.focus();
-      }
+        populateCategories(renderCardsOnly);
+      });
+    }
+  } else if (catFilterSearchClearBtn) {
+    catFilterSearchClearBtn.addEventListener('click', (e: MouseEvent) => {
+      e.stopPropagation();
       populateCategories(renderCardsOnly);
     });
   }
@@ -642,16 +653,21 @@ document.addEventListener('click', (e: MouseEvent) => {
 });
 
 // Search & Sorting
+const debouncedSearchRender = debounce(() => {
+  renderCardsOnly();
+}, 150);
+
 if (searchInput) {
   searchInput.addEventListener('input', () => {
     if (searchClearBtn) {
       searchClearBtn.style.display = searchInput.value.trim() ? 'inline-flex' : 'none';
     }
-    renderCardsOnly();
+    debouncedSearchRender();
   });
 
   searchInput.addEventListener('keydown', (e: KeyboardEvent) => {
     if (e.key === 'Escape' && searchInput.value) {
+      debouncedSearchRender.cancel();
       searchInput.value = '';
       if (searchClearBtn) searchClearBtn.style.display = 'none';
       renderCardsOnly();
@@ -661,6 +677,7 @@ if (searchInput) {
 
 if (searchClearBtn) {
   searchClearBtn.addEventListener('click', () => {
+    debouncedSearchRender.cancel();
     if (searchInput) {
       searchInput.value = '';
       searchInput.focus();
@@ -780,7 +797,6 @@ document.querySelectorAll('.color-picker-item input[type="color"]').forEach(inpu
       if (hexInput) hexInput.value = hex;
       localStorage.setItem('appDirectory_customTheme', JSON.stringify(state.customThemeColors));
       notifyOtherTabs('SYNC_THEME');
-      renderCardsOnly();
     }
   });
 });
@@ -797,7 +813,6 @@ document.querySelectorAll('.color-hex-input').forEach(input => {
       document.documentElement.style.setProperty(prop, val);
       localStorage.setItem('appDirectory_customTheme', JSON.stringify(state.customThemeColors));
       notifyOtherTabs('SYNC_THEME');
-      renderCardsOnly();
     }
   };
   input.addEventListener('change', handler);
@@ -1627,7 +1642,6 @@ async function init(): Promise<void> {
   (window as any).refreshAppDirectoryViews = () => {
     render();
     initSidebar();
-    populateCategories();
     populateFolderSelect();
   };
 

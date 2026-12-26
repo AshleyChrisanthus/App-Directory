@@ -392,8 +392,11 @@ export function renderInsightsDashboard(
         catFilterList.querySelectorAll('input[type="checkbox"]').forEach(cb => ((cb as HTMLInputElement).checked = false));
       }
       updateCatFilterLabel();
-      if (effectiveOnFilterChanged) effectiveOnFilterChanged();
-      renderInsightsDashboard(effectiveOnVisit || undefined, effectiveOnDelete || undefined, effectiveOnFilterChanged || undefined);
+      if (effectiveOnFilterChanged) {
+        effectiveOnFilterChanged();
+      } else {
+        renderInsightsDashboard(effectiveOnVisit || undefined, effectiveOnDelete || undefined, effectiveOnFilterChanged || undefined);
+      }
       showToast('Cleared category filter');
       return;
     }
@@ -407,8 +410,11 @@ export function renderInsightsDashboard(
       });
     }
     updateCatFilterLabel();
-    if (effectiveOnFilterChanged) effectiveOnFilterChanged();
-    renderInsightsDashboard(effectiveOnVisit || undefined, effectiveOnDelete || undefined, effectiveOnFilterChanged || undefined);
+    if (effectiveOnFilterChanged) {
+      effectiveOnFilterChanged();
+    } else {
+      renderInsightsDashboard(effectiveOnVisit || undefined, effectiveOnDelete || undefined, effectiveOnFilterChanged || undefined);
+    }
     showToast(`Filtered by category: ${cat}`);
 
     setTimeout(() => {
@@ -444,8 +450,11 @@ export function renderInsightsDashboard(
         catFilterList.querySelectorAll('input[type="checkbox"]').forEach(cb => ((cb as HTMLInputElement).checked = false));
       }
       updateCatFilterLabel();
-      if (effectiveOnFilterChanged) effectiveOnFilterChanged();
-      renderInsightsDashboard(effectiveOnVisit || undefined, effectiveOnDelete || undefined, effectiveOnFilterChanged || undefined);
+      if (effectiveOnFilterChanged) {
+        effectiveOnFilterChanged();
+      } else {
+        renderInsightsDashboard(effectiveOnVisit || undefined, effectiveOnDelete || undefined, effectiveOnFilterChanged || undefined);
+      }
       showToast('Cleared category filter');
     });
   }

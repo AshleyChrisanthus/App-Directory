@@ -49,7 +49,7 @@ export function hslToHex(h: number, s: number, l: number): string {
   return `#${f(0)}${f(8)}${f(4)}`;
 }
 
-export function getCategoryTagStyle(categoryName?: string | null): string {
+export function getCategoryTagStyle(categoryName?: string | null, isDarkOverride?: boolean): string {
   if (!categoryName) return '';
   const rawColor = state.categoryColors[categoryName.toLowerCase()];
   if (!rawColor) return '';
@@ -57,7 +57,9 @@ export function getCategoryTagStyle(categoryName?: string | null): string {
   if (!color) return '';
   const rgb = hexToRgb(color);
   if (!rgb) return '';
-  const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
+  const isDark = typeof isDarkOverride === 'boolean'
+    ? isDarkOverride
+    : document.documentElement.getAttribute('data-theme') !== 'light';
   const bgAlpha = isDark ? 0.2 : 0.12;
   const borderAlpha = isDark ? 0.4 : 0.25;
   return `style="--tag-color: ${color}; color: ${color}; background: rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${bgAlpha}); border: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${borderAlpha});"`;

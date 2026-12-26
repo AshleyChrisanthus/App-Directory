@@ -23,8 +23,208 @@ import {
   entryBelongsToCollection
 } from '../../utils/collections';
 
-let pendingRenderRafId: number | null = null;
-let currentRenderToken = 0;
+let pendingSpotlightRafId: number | null = null;
+let pendingSpotlightTarget: HTMLElement | null = null;
+let pendingSpotlightX = 0;
+let pendingSpotlightY = 0;
+let gridLoadMoreObserver: IntersectionObserver | null = null;
+let paginatedEntries: BookmarkEntry[] = [];
+let paginatedCursor = 0;
+let paginatedFolderMap: Map<string, Folder> | null = null;
+let paginatedMode: ViewLayoutMode = 'cards';
+let paginatedIsMobile = false;
+let paginatedIsDark = true;
+const boundGrids = new WeakSet<HTMLElement>();
+
+function getGridPageSize(mode: ViewLayoutMode): number {
+  if (mode === 'table') return 60;
+  if (mode === 'icons') return 96;
+  return 48;
+}
+
+function getIsMobileViewport(): boolean {
+  return typeof window !== 'undefined' && window.innerWidth <= 768;
+}
+
+function getIsDarkTheme(): boolean {
+  return typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') !== 'light';
+}
+
+function disconnectGridObserver(): void {
+  if (gridLoadMoreObserver) {
+    gridLoadMoreObserver.disconnect();
+    gridLoadMoreObserver = null;
+  }
+}
+
+export function renderAfterVisit(): void {
+  renderCardsOnly();
+  if (state.isInsightsOpen) {
+    renderInsightsDashboard(undefined, undefined, render);
+  }
+}
+
+export function renderAfterFavoriteToggle(): void {
+  renderFoldersSidebar(render);
+  renderCardsOnly();
+}
+
+export function renderAfterVisibilityToggle(): void {
+  renderFoldersSidebar(render);
+  renderCardsOnly();
+  if (state.isInsightsOpen) {
+    renderInsightsDashboard(undefined, undefined, render);
+  }
+}
+
+function bindGridDelegatedListeners(grid: HTMLElement): void {
+  if (boundGrids.has(grid)) return;
+  boundGrids.add(grid);
+
+  grid.addEventListener('click', (e: MouseEvent) => {
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+
+    if (target.closest('.grid-load-more-btn')) {
+      e.stopPropagation();
+      appendNextGridPage();
+      return;
+    }
+
+    const itemEl = target.closest('.card, .table-row, .icon-card') as HTMLElement | null;
+    if (!itemEl) return;
+    const entryId = itemEl.getAttribute('data-id');
+    if (!entryId) return;
+
+    const folderTag = target.closest('.folder-tag') as HTMLElement | null;
+    if (folderTag) {
+      e.stopPropagation();
+      const fid = folderTag.getAttribute('data-folder-id');
+      if (fid) setActiveFolder(fid, render);
+      return;
+    }
+    if (target.closest('.card-visibility-switch') || target.closest('.toggle-hidden-btn')) {
+      e.stopPropagation();
+      toggleHiddenFromMain(entryId, renderAfterVisibilityToggle);
+      return;
+    }
+    if (target.closest('.card-remove-collection-btn') || target.closest('.remove-collection-btn')) {
+      e.stopPropagation();
+      removeEntryFromCollection(entryId, state.activeFolderId, render);
+      return;
+    }
+    if (target.closest('.card-favorite') || target.closest('.table-fav-btn') || target.closest('.icon-card-fav')) {
+      e.stopPropagation();
+      toggleFavorite(entryId, renderAfterFavoriteToggle);
+      return;
+    }
+    const refreshBtn = target.closest('.refresh-btn') as HTMLElement | null;
+    if (refreshBtn) {
+      e.stopPropagation();
+      refreshEntryIcon(entryId, refreshBtn, renderAfterVisit);
+      return;
+    }
+    if (target.closest('.edit-btn')) {
+      e.stopPropagation();
+      openModal(entryId);
+      return;
+    }
+    if (target.closest('.delete-btn')) {
+      e.stopPropagation();
+      deleteEntry(entryId, render);
+      return;
+    }
+    if (target.closest('.card-open-btn')) {
+      e.stopPropagation();
+      visitEntry(entryId, renderAfterVisit);
+      return;
+    }
+    if (state.pendingIcons.has(entryId)) {
+      if (target.closest('.accept-icon-btn')) {
+        e.stopPropagation();
+        acceptPendingIcon(entryId, renderAfterVisit);
+        return;
+      }
+      if (target.closest('.dismiss-icon-btn')) {
+        e.stopPropagation();
+        dismissPendingIcon(entryId, renderAfterVisit);
+        return;
+      }
+      if (target.closest('.card-pending-icon-box') || target.closest('.table-pending-pill')) {
+        return;
+      }
+    }
+    visitEntry(entryId, renderAfterVisit);
+  });
+
+  grid.addEventListener('dragstart', (e: DragEvent) => {
+    if (getIsMobileViewport()) return;
+    const target = e.target as HTMLElement | null;
+    const itemEl = target ? (target.closest('.card, .table-row, .icon-card') as HTMLElement | null) : null;
+    if (!itemEl) return;
+    const entryId = itemEl.getAttribute('data-id');
+    if (!entryId) return;
+    if (e.dataTransfer) {
+      e.dataTransfer.setData('text/plain', entryId);
+      e.dataTransfer.effectAllowed = 'copyMove';
+    }
+    itemEl.classList.add('is-dragging');
+  });
+
+  grid.addEventListener('dragend', (e: DragEvent) => {
+    const target = e.target as HTMLElement | null;
+    const itemEl = target ? (target.closest('.card, .table-row, .icon-card') as HTMLElement | null) : null;
+    if (itemEl) {
+      itemEl.classList.remove('is-dragging');
+    }
+  });
+
+  grid.addEventListener('mousemove', (e: MouseEvent) => {
+    if (getIsMobileViewport()) return;
+    const target = e.target as HTMLElement | null;
+    const itemEl = target ? (target.closest('.card, .icon-card') as HTMLElement | null) : null;
+    if (!itemEl) return;
+
+    pendingSpotlightTarget = itemEl;
+    pendingSpotlightX = e.clientX;
+    pendingSpotlightY = e.clientY;
+
+    if (pendingSpotlightRafId !== null) return;
+    const schedule =
+      typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+        ? window.requestAnimationFrame.bind(window)
+        : null;
+    if (!schedule) return;
+
+    pendingSpotlightRafId = schedule(() => {
+      pendingSpotlightRafId = null;
+      const el = pendingSpotlightTarget;
+      pendingSpotlightTarget = null;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      el.style.setProperty('--mouse-x', `${pendingSpotlightX - rect.left}px`);
+      el.style.setProperty('--mouse-y', `${pendingSpotlightY - rect.top}px`);
+    });
+  });
+
+  // Delegated image fallback (avoids inline onerror handlers on appended batches)
+  grid.addEventListener(
+    'error',
+    (e: Event) => {
+      const target = e.target as HTMLElement | null;
+      if (target && target.tagName === 'IMG' && target.parentElement) {
+        if (target.closest('.table-icon-frame')) {
+          target.parentElement.innerHTML = '<span style="font-size:12px;">🌐</span>';
+        } else if (target.closest('.icon-card-frame')) {
+          target.parentElement.innerHTML = '<span style="font-size:20px;">🌐</span>';
+        } else {
+          target.parentElement.innerHTML = '<span class="icon-fallback">🌐</span>';
+        }
+      }
+    },
+    true
+  );
+}
 
 export function setViewMode(mode: ViewLayoutMode): void {
   if (!['cards', 'table', 'icons'].includes(mode)) mode = 'cards';
@@ -71,30 +271,21 @@ function renderCollectionChipsHtml(folders: Folder[], showHiddenBadge: boolean):
   return `${hiddenBadge}${folderTags}`;
 }
 
-export function renderCard(entry: BookmarkEntry, folderMap?: Map<string, Folder>): HTMLElement {
+export function renderCard(
+  entry: BookmarkEntry,
+  folderMap?: Map<string, Folder>,
+  isMobileOverride?: boolean,
+  isDarkOverride?: boolean
+): HTMLElement {
   const card = document.createElement('div');
   const inUserCollection = isUserCollectionId(state.activeFolderId);
   card.className = `card${entry.hiddenFromMain ? ' is-hidden-from-main' : ''}${inUserCollection ? ' in-collection-view' : ''}`;
   card.setAttribute('data-id', entry.id);
 
-  const isMobile = typeof window !== 'undefined' && window.innerWidth <= 768;
+  const isMobile = typeof isMobileOverride === 'boolean' ? isMobileOverride : getIsMobileViewport();
+  const isDark = typeof isDarkOverride === 'boolean' ? isDarkOverride : getIsDarkTheme();
   if (!isMobile) {
     card.setAttribute('draggable', 'true');
-    card.addEventListener('dragstart', (e: DragEvent) => {
-      if (e.dataTransfer) {
-        e.dataTransfer.setData('text/plain', entry.id);
-        e.dataTransfer.effectAllowed = 'copyMove';
-      }
-      card.classList.add('is-dragging');
-    });
-    card.addEventListener('dragend', () => {
-      card.classList.remove('is-dragging');
-    });
-    card.addEventListener('mousemove', (e: MouseEvent) => {
-      const rect = card.getBoundingClientRect();
-      card.style.setProperty('--mouse-x', `${e.clientX - rect.left}px`);
-      card.style.setProperty('--mouse-y', `${e.clientY - rect.top}px`);
-    });
   }
 
   const pendingIcon = state.pendingIcons.get(entry.id);
@@ -116,7 +307,7 @@ export function renderCard(entry: BookmarkEntry, folderMap?: Map<string, Folder>
     <div class="card-top">
       <div class="card-icon" title="Current icon">
         ${iconSrc
-          ? `<img src="${escapeHtml(iconSrc)}" alt="" loading="lazy" decoding="async" onerror="this.parentElement.innerHTML='<span class=\\'icon-fallback\\'>🌐</span>'">`
+          ? `<img src="${escapeHtml(iconSrc)}" alt="" loading="lazy" decoding="async">`
           : '<span class="icon-fallback">🌐</span>'
         }
       </div>
@@ -135,7 +326,7 @@ export function renderCard(entry: BookmarkEntry, folderMap?: Map<string, Folder>
           <span class="pending-badge">New Icon</span>
           <div class="pending-preview-row">
             <div class="card-icon new-icon-preview" title="New icon preview">
-              <img src="${escapeHtml(pendingIcon)}" alt="" decoding="async" onerror="this.parentElement.innerHTML='<span class=\\'icon-fallback\\'>🌐</span>'">
+              <img src="${escapeHtml(pendingIcon)}" alt="" decoding="async">
             </div>
             <button type="button" class="btn-accept accept-icon-btn" title="Accept new icon">✓ Accept</button>
             <button type="button" class="btn btn-ghost dismiss-icon-btn" title="Dismiss new icon">✕</button>
@@ -152,7 +343,7 @@ export function renderCard(entry: BookmarkEntry, folderMap?: Map<string, Folder>
     <div class="card-meta">
       <div class="card-tags-row">
         ${renderCollectionChipsHtml(entryFolders, Boolean(entry.hiddenFromMain) && !inUserCollection)}
-        ${(entry.categories || []).map(cat => `<span class="tag" ${getCategoryTagStyle(cat)}>${escapeHtml(cat)}</span>`).join('')}
+        ${(entry.categories || []).map(cat => `<span class="tag" ${getCategoryTagStyle(cat, isDark)}>${escapeHtml(cat)}</span>`).join('')}
       </div>
       <div class="card-footer-row">
         <div class="card-footer-left">
@@ -186,92 +377,24 @@ export function renderCard(entry: BookmarkEntry, folderMap?: Map<string, Folder>
     </div>
   `;
 
-  // Single delegated click listener for all card actions
-  card.addEventListener('click', (e: MouseEvent) => {
-    const target = e.target as HTMLElement | null;
-    if (!target) return;
-
-    const folderTag = target.closest('.folder-tag') as HTMLElement | null;
-    if (folderTag) {
-      e.stopPropagation();
-      const fid = folderTag.getAttribute('data-folder-id');
-      if (fid) setActiveFolder(fid, render);
-      return;
-    }
-    if (target.closest('.card-visibility-switch')) {
-      e.stopPropagation();
-      toggleHiddenFromMain(entry.id, render);
-      return;
-    }
-    if (target.closest('.card-remove-collection-btn')) {
-      e.stopPropagation();
-      removeEntryFromCollection(entry.id, state.activeFolderId, render);
-      return;
-    }
-    if (target.closest('.card-favorite')) {
-      e.stopPropagation();
-      toggleFavorite(entry.id, render);
-      return;
-    }
-    const refreshBtn = target.closest('.refresh-btn') as HTMLElement | null;
-    if (refreshBtn) {
-      e.stopPropagation();
-      refreshEntryIcon(entry.id, refreshBtn, render);
-      return;
-    }
-    if (target.closest('.edit-btn')) {
-      e.stopPropagation();
-      openModal(entry.id);
-      return;
-    }
-    if (target.closest('.delete-btn')) {
-      e.stopPropagation();
-      deleteEntry(entry.id, render);
-      return;
-    }
-    if (target.closest('.card-open-btn')) {
-      e.stopPropagation();
-      visitEntry(entry.id, render);
-      return;
-    }
-    if (pendingIcon) {
-      if (target.closest('.accept-icon-btn')) {
-        e.stopPropagation();
-        acceptPendingIcon(entry.id, render);
-        return;
-      }
-      if (target.closest('.dismiss-icon-btn')) {
-        e.stopPropagation();
-        dismissPendingIcon(entry.id, render);
-        return;
-      }
-      if (target.closest('.card-pending-icon-box')) return;
-    }
-    visitEntry(entry.id, render);
-  });
-
   return card;
 }
 
-export function renderTableRow(entry: BookmarkEntry, folderMap?: Map<string, Folder>): HTMLElement {
+export function renderTableRow(
+  entry: BookmarkEntry,
+  folderMap?: Map<string, Folder>,
+  isMobileOverride?: boolean,
+  isDarkOverride?: boolean
+): HTMLElement {
   const row = document.createElement('div');
   const inUserCollection = isUserCollectionId(state.activeFolderId);
   row.className = `table-row${entry.hiddenFromMain ? ' is-hidden-from-main' : ''}${inUserCollection ? ' in-collection-view' : ''}`;
   row.setAttribute('data-id', entry.id);
 
-  const isMobile = typeof window !== 'undefined' && window.innerWidth <= 768;
+  const isMobile = typeof isMobileOverride === 'boolean' ? isMobileOverride : getIsMobileViewport();
+  const isDark = typeof isDarkOverride === 'boolean' ? isDarkOverride : getIsDarkTheme();
   if (!isMobile) {
     row.setAttribute('draggable', 'true');
-    row.addEventListener('dragstart', (e: DragEvent) => {
-      if (e.dataTransfer) {
-        e.dataTransfer.setData('text/plain', entry.id);
-        e.dataTransfer.effectAllowed = 'copyMove';
-      }
-      row.classList.add('is-dragging');
-    });
-    row.addEventListener('dragend', () => {
-      row.classList.remove('is-dragging');
-    });
   }
 
   const domain = getDomain(entry.url);
@@ -294,7 +417,7 @@ export function renderTableRow(entry: BookmarkEntry, folderMap?: Map<string, Fol
     <div class="table-cell-icon">
       <div class="table-icon-frame" title="${escapeHtml(entry.name)}">
         ${iconSrc
-          ? `<img src="${escapeHtml(iconSrc)}" alt="" loading="lazy" decoding="async" onerror="this.parentElement.innerHTML='<span style=\\'font-size:12px;\\'>🌐</span>'">`
+          ? `<img src="${escapeHtml(iconSrc)}" alt="" loading="lazy" decoding="async">`
           : '<span style="font-size:12px;">🌐</span>'
         }
       </div>
@@ -314,7 +437,7 @@ export function renderTableRow(entry: BookmarkEntry, folderMap?: Map<string, Fol
         <div class="table-pending-pill" title="New icon proposed">
           <span class="pending-badge">New Icon</span>
           <div class="table-new-icon-preview" title="New icon preview">
-            <img src="${escapeHtml(pendingIcon)}" alt="" decoding="async" onerror="this.parentElement.innerHTML='<span class=\\'icon-fallback\\'>🌐</span>'">
+            <img src="${escapeHtml(pendingIcon)}" alt="" decoding="async">
           </div>
           <button type="button" class="btn-accept accept-icon-btn table-accept-btn" title="Accept new icon">✓ Accept</button>
           <button type="button" class="btn btn-ghost dismiss-icon-btn table-dismiss-btn" title="Dismiss new icon">✕</button>
@@ -323,7 +446,7 @@ export function renderTableRow(entry: BookmarkEntry, folderMap?: Map<string, Fol
     </div>
     <div class="table-cell-tags">
       ${renderCollectionChipsHtml(entryFolders, Boolean(entry.hiddenFromMain) && !inUserCollection)}
-      ${(entry.categories || []).map(cat => `<span class="tag" ${getCategoryTagStyle(cat)}>${escapeHtml(cat)}</span>`).join('')}
+      ${(entry.categories || []).map(cat => `<span class="tag" ${getCategoryTagStyle(cat, isDark)}>${escapeHtml(cat)}</span>`).join('')}
     </div>
     <div class="table-cell-visits">
       ${normalizeVisitCount(entry.visitCount) > 0 ? `${escapeHtml(String(normalizeVisitCount(entry.visitCount)))} visit${normalizeVisitCount(entry.visitCount) !== 1 ? 's' : ''}` : '—'}
@@ -342,91 +465,22 @@ export function renderTableRow(entry: BookmarkEntry, folderMap?: Map<string, Fol
     </div>
   `;
 
-  row.addEventListener('click', (e: MouseEvent) => {
-    const target = e.target as HTMLElement | null;
-    if (!target) return;
-
-    const folderTag = target.closest('.folder-tag') as HTMLElement | null;
-    if (folderTag) {
-      e.stopPropagation();
-      const fid = folderTag.getAttribute('data-folder-id');
-      if (fid) setActiveFolder(fid, render);
-      return;
-    }
-    if (target.closest('.toggle-hidden-btn')) {
-      e.stopPropagation();
-      toggleHiddenFromMain(entry.id, render);
-      return;
-    }
-    if (target.closest('.remove-collection-btn')) {
-      e.stopPropagation();
-      removeEntryFromCollection(entry.id, state.activeFolderId, render);
-      return;
-    }
-    if (target.closest('.table-fav-btn')) {
-      e.stopPropagation();
-      toggleFavorite(entry.id, render);
-      return;
-    }
-    const refreshBtn = target.closest('.refresh-btn') as HTMLElement | null;
-    if (refreshBtn) {
-      e.stopPropagation();
-      refreshEntryIcon(entry.id, refreshBtn, render);
-      return;
-    }
-    if (target.closest('.edit-btn')) {
-      e.stopPropagation();
-      openModal(entry.id);
-      return;
-    }
-    if (target.closest('.delete-btn')) {
-      e.stopPropagation();
-      deleteEntry(entry.id, render);
-      return;
-    }
-    if (pendingIcon) {
-      if (target.closest('.accept-icon-btn')) {
-        e.stopPropagation();
-        acceptPendingIcon(entry.id, render);
-        return;
-      }
-      if (target.closest('.dismiss-icon-btn')) {
-        e.stopPropagation();
-        dismissPendingIcon(entry.id, render);
-        return;
-      }
-      if (target.closest('.table-pending-pill')) return;
-    }
-    visitEntry(entry.id, render);
-  });
-
   return row;
 }
 
-export function renderIconCard(entry: BookmarkEntry, folderMap?: Map<string, Folder>): HTMLElement {
+export function renderIconCard(
+  entry: BookmarkEntry,
+  folderMap?: Map<string, Folder>,
+  isMobileOverride?: boolean
+): HTMLElement {
   const card = document.createElement('div');
   const inUserCollection = isUserCollectionId(state.activeFolderId);
   card.className = `icon-card${entry.hiddenFromMain ? ' is-hidden-from-main' : ''}${inUserCollection ? ' in-collection-view' : ''}`;
   card.setAttribute('data-id', entry.id);
 
-  const isMobile = typeof window !== 'undefined' && window.innerWidth <= 768;
+  const isMobile = typeof isMobileOverride === 'boolean' ? isMobileOverride : getIsMobileViewport();
   if (!isMobile) {
     card.setAttribute('draggable', 'true');
-    card.addEventListener('dragstart', (e: DragEvent) => {
-      if (e.dataTransfer) {
-        e.dataTransfer.setData('text/plain', entry.id);
-        e.dataTransfer.effectAllowed = 'copyMove';
-      }
-      card.classList.add('is-dragging');
-    });
-    card.addEventListener('dragend', () => {
-      card.classList.remove('is-dragging');
-    });
-    card.addEventListener('mousemove', (e: MouseEvent) => {
-      const rect = card.getBoundingClientRect();
-      card.style.setProperty('--mouse-x', `${e.clientX - rect.left}px`);
-      card.style.setProperty('--mouse-y', `${e.clientY - rect.top}px`);
-    });
   }
 
   const entryFolders = resolveEntryFolders(entry, folderMap);
@@ -458,7 +512,7 @@ export function renderIconCard(entry: BookmarkEntry, folderMap?: Map<string, Fol
     </div>
     <div class="icon-card-frame">
       ${iconSrc
-        ? `<img src="${escapeHtml(iconSrc)}" alt="" loading="lazy" decoding="async" onerror="this.parentElement.innerHTML='<span style=\\'font-size:20px;\\'>🌐</span>'">`
+        ? `<img src="${escapeHtml(iconSrc)}" alt="" loading="lazy" decoding="async">`
         : '<span style="font-size:20px;">🌐</span>'
       }
     </div>
@@ -468,47 +522,85 @@ export function renderIconCard(entry: BookmarkEntry, folderMap?: Map<string, Fol
     </div>
   `;
 
-  card.addEventListener('click', (e: MouseEvent) => {
-    const target = e.target as HTMLElement | null;
-    if (!target) return;
-
-    if (target.closest('.toggle-hidden-btn')) {
-      e.stopPropagation();
-      toggleHiddenFromMain(entry.id, render);
-      return;
-    }
-    if (target.closest('.remove-collection-btn')) {
-      e.stopPropagation();
-      removeEntryFromCollection(entry.id, state.activeFolderId, render);
-      return;
-    }
-    if (target.closest('.icon-card-fav')) {
-      e.stopPropagation();
-      toggleFavorite(entry.id, render);
-      return;
-    }
-    if (target.closest('.edit-btn')) {
-      e.stopPropagation();
-      openModal(entry.id);
-      return;
-    }
-    if (target.closest('.delete-btn')) {
-      e.stopPropagation();
-      deleteEntry(entry.id, render);
-      return;
-    }
-    visitEntry(entry.id, render);
-  });
-
   return card;
 }
 
-export function renderCardsOnly(): void {
-  if (pendingRenderRafId !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
-    window.cancelAnimationFrame(pendingRenderRafId);
-    pendingRenderRafId = null;
+function renderGridItem(
+  entry: BookmarkEntry,
+  mode: ViewLayoutMode,
+  folderMap: Map<string, Folder>,
+  isMobile: boolean,
+  isDark: boolean
+): HTMLElement {
+  if (mode === 'table') return renderTableRow(entry, folderMap, isMobile, isDark);
+  if (mode === 'icons') return renderIconCard(entry, folderMap, isMobile);
+  return renderCard(entry, folderMap, isMobile, isDark);
+}
+
+function updateGridLoadMoreSentinel(grid: HTMLElement): void {
+  disconnectGridObserver();
+  const existing = grid.querySelector('#gridLoadMoreSentinel');
+  if (existing) existing.remove();
+
+  const remaining = paginatedEntries.length - paginatedCursor;
+  if (remaining <= 0) return;
+
+  const sentinel = document.createElement('div');
+  sentinel.id = 'gridLoadMoreSentinel';
+  sentinel.className = 'grid-load-more-sentinel';
+  sentinel.innerHTML = `<button type="button" class="btn btn-secondary grid-load-more-btn">Load more (showing ${paginatedCursor} of ${paginatedEntries.length})</button>`;
+  grid.appendChild(sentinel);
+
+  if (typeof IntersectionObserver !== 'undefined') {
+    gridLoadMoreObserver = new IntersectionObserver(
+      entries => {
+        if (entries.some(e => e.isIntersecting)) {
+          appendNextGridPage();
+        }
+      },
+      { rootMargin: '300px' }
+    );
+    gridLoadMoreObserver.observe(sentinel);
   }
-  const renderToken = ++currentRenderToken;
+}
+
+export function appendNextGridPage(): number {
+  const grid = document.getElementById('grid');
+  if (!grid || !paginatedFolderMap) return 0;
+  if (paginatedCursor >= paginatedEntries.length) {
+    updateGridLoadMoreSentinel(grid);
+    return 0;
+  }
+
+  const pageSize = getGridPageSize(paginatedMode);
+  const end = Math.min(paginatedEntries.length, paginatedCursor + pageSize);
+  const frag = document.createDocumentFragment();
+  for (let i = paginatedCursor; i < end; i++) {
+    frag.appendChild(
+      renderGridItem(paginatedEntries[i], paginatedMode, paginatedFolderMap, paginatedIsMobile, paginatedIsDark)
+    );
+  }
+
+  const sentinel = grid.querySelector('#gridLoadMoreSentinel');
+  if (sentinel) {
+    grid.insertBefore(frag, sentinel);
+  } else {
+    grid.appendChild(frag);
+  }
+
+  const added = end - paginatedCursor;
+  paginatedCursor = end;
+  updateGridLoadMoreSentinel(grid);
+  return added;
+}
+
+export function renderCardsOnly(): void {
+  disconnectGridObserver();
+  if (pendingSpotlightRafId !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+    window.cancelAnimationFrame(pendingSpotlightRafId);
+    pendingSpotlightRafId = null;
+    pendingSpotlightTarget = null;
+  }
 
   const filtered = getFilteredEntries();
   const statsText = document.getElementById('statsText');
@@ -631,16 +723,18 @@ export function renderCardsOnly(): void {
     return;
   }
 
+  bindGridDelegatedListeners(grid);
+
   const folderMap = new Map<string, Folder>();
   for (const f of state.folders) {
     folderMap.set(f.id, f);
   }
 
-  const renderItem = (entry: BookmarkEntry): HTMLElement => {
-    if (mode === 'table') return renderTableRow(entry, folderMap);
-    if (mode === 'icons') return renderIconCard(entry, folderMap);
-    return renderCard(entry, folderMap);
-  };
+  paginatedEntries = filtered;
+  paginatedFolderMap = folderMap;
+  paginatedMode = mode;
+  paginatedIsMobile = getIsMobileViewport();
+  paginatedIsDark = getIsDarkTheme();
 
   const firstFragment = document.createDocumentFragment();
   if (mode === 'table') {
@@ -658,39 +752,17 @@ export function renderCardsOnly(): void {
     firstFragment.appendChild(headerRow);
   }
 
-  const INITIAL_BATCH = mode === 'icons' ? 36 : 18;
-  const CHUNK_SIZE = mode === 'icons' ? 60 : 32;
-  const initialEnd = Math.min(filtered.length, INITIAL_BATCH);
+  const pageSize = getGridPageSize(mode);
+  const initialEnd = Math.min(filtered.length, pageSize);
 
   for (let i = 0; i < initialEnd; i++) {
-    firstFragment.appendChild(renderItem(filtered[i]));
+    firstFragment.appendChild(
+      renderGridItem(filtered[i], mode, folderMap, paginatedIsMobile, paginatedIsDark)
+    );
   }
   grid.appendChild(firstFragment);
-
-  if (initialEnd < filtered.length) {
-    let cursor = initialEnd;
-    const renderNextChunk = () => {
-      if (renderToken !== currentRenderToken) return;
-      const frag = document.createDocumentFragment();
-      const end = Math.min(filtered.length, cursor + CHUNK_SIZE);
-      for (let i = cursor; i < end; i++) {
-        frag.appendChild(renderItem(filtered[i]));
-      }
-      grid.appendChild(frag);
-      cursor = end;
-      if (cursor < filtered.length && typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
-        pendingRenderRafId = window.requestAnimationFrame(renderNextChunk);
-      } else {
-        pendingRenderRafId = null;
-      }
-    };
-
-    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
-      pendingRenderRafId = window.requestAnimationFrame(renderNextChunk);
-    } else {
-      renderNextChunk();
-    }
-  }
+  paginatedCursor = initialEnd;
+  updateGridLoadMoreSentinel(grid);
 }
 
 export function render(): void {

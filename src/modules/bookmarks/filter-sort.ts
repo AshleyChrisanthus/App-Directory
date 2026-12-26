@@ -30,7 +30,6 @@ function applySearchAndCategoryFilters(entries: BookmarkEntry[], query: string):
     );
   }
 
-  const allCats = getAllCategories();
   if (state.selectedFilterCategories.size > 0) {
     if (state.catFilterMode === 'intersect') {
       const required = Array.from(state.selectedFilterCategories);
@@ -40,6 +39,7 @@ function applySearchAndCategoryFilters(entries: BookmarkEntry[], query: string):
       });
     } else {
       // Union: match ANY selected category
+      const allCats = getAllCategories();
       if (state.selectedFilterCategories.size < allCats.length) {
         filtered = filtered.filter(e =>
           (e.categories || []).some(cat => state.selectedFilterCategories.has(cat))

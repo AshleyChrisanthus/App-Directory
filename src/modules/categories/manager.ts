@@ -1,15 +1,56 @@
 import { DEFAULT_CATEGORIES } from '../../core/constants';
 import { state } from '../../core/state';
+import { registerEntriesMutationListener } from '../../core/storage';
 import { escapeHtml } from '../../utils/dom';
 import { getCategoryTagStyle } from '../theme/theme';
+import type { BookmarkEntry } from '../../types';
+
+interface CategoryIndex {
+  entriesRef: BookmarkEntry[];
+  allCategories: string[];
+  counts: Record<string, number>;
+}
+
+let cachedCategoryIndex: CategoryIndex | null = null;
+
+export function invalidateCategoryCache(): void {
+  cachedCategoryIndex = null;
+}
+
+registerEntriesMutationListener(invalidateCategoryCache);
+
+function getCategoryIndex(): CategoryIndex {
+  if (cachedCategoryIndex && cachedCategoryIndex.entriesRef === state.entries) {
+    return cachedCategoryIndex;
+  }
+
+  const seen = new Set<string>(DEFAULT_CATEGORIES);
+  const custom: string[] = [];
+  const counts: Record<string, number> = {};
+
+  for (const entry of state.entries) {
+    const cats = entry.categories;
+    if (!cats) continue;
+    for (const rawCat of cats) {
+      counts[rawCat] = (counts[rawCat] || 0) + 1;
+      const trimmed = rawCat.trim();
+      if (trimmed && !seen.has(trimmed)) {
+        seen.add(trimmed);
+        custom.push(trimmed);
+      }
+    }
+  }
+
+  cachedCategoryIndex = {
+    entriesRef: state.entries,
+    allCategories: [...DEFAULT_CATEGORIES, ...custom],
+    counts
+  };
+  return cachedCategoryIndex;
+}
 
 export function getAllCategories(): string[] {
-  const custom = state.entries
-    .flatMap(e => e.categories || [])
-    .map(c => c.trim())
-    .filter(c => c && !DEFAULT_CATEGORIES.includes(c));
-  const merged = [...DEFAULT_CATEGORIES, ...custom];
-  return [...new Set(merged)];
+  return getCategoryIndex().allCategories;
 }
 
 export function updateModeToggleUI(): void {
@@ -88,7 +129,7 @@ export function populateCategories(onFilterChanged?: () => void): void {
   const catFilterSearchClearBtn = document.getElementById('catFilterSearchClearBtn');
   const catFilterList = document.getElementById('catFilterList');
 
-  const allCats = getAllCategories();
+  const { allCategories: allCats, counts } = getCategoryIndex();
 
   const catSet = new Set(allCats);
   for (const selected of state.selectedFilterCategories) {
@@ -96,13 +137,6 @@ export function populateCategories(onFilterChanged?: () => void): void {
       state.selectedFilterCategories.delete(selected);
     }
   }
-
-  const counts: Record<string, number> = {};
-  state.entries.forEach(e => {
-    (e.categories || []).forEach(cat => {
-      counts[cat] = (counts[cat] || 0) + 1;
-    });
-  });
 
   const query = catFilterSearchInput ? catFilterSearchInput.value.toLowerCase().trim() : '';
   if (catFilterSearchClearBtn) {
@@ -171,7 +205,7 @@ export function renderMobileCategoryTrack(onFilterChanged?: () => void): void {
 
   track.innerHTML = '';
   const frag = document.createDocumentFragment();
-  const allCats = getAllCategories();
+  const { allCategories: allCats, counts } = getCategoryIndex();
   const total = state.entries.length;
   const isAllActive =
     state.selectedFilterCategories.size === 0 ||
@@ -197,14 +231,6 @@ export function renderMobileCategoryTrack(onFilterChanged?: () => void): void {
     if (onFilterChanged) onFilterChanged();
   });
   frag.appendChild(allChip);
-
-  // Category counts
-  const counts: Record<string, number> = {};
-  state.entries.forEach(e => {
-    (e.categories || []).forEach(cat => {
-      counts[cat] = (counts[cat] || 0) + 1;
-    });
-  });
 
   allCats.forEach(cat => {
     const isCatActive = !isAllActive && state.selectedFilterCategories.has(cat);
@@ -271,18 +297,11 @@ export function renderCategorySuggestions(): void {
   const entryCategory = document.getElementById('entryCategory') as HTMLInputElement | null;
   if (!categorySuggestionsPopup || !entryCategory) return;
 
-  const allCats = getAllCategories();
+  const { allCategories: allCats, counts } = getCategoryIndex();
   const query = entryCategory.value.trim().toLowerCase();
 
   const available = allCats.filter(cat => !state.selectedCategories.includes(cat));
   const matches = query ? available.filter(cat => cat.toLowerCase().includes(query)) : available;
-
-  const counts: Record<string, number> = {};
-  state.entries.forEach(e => {
-    (e.categories || []).forEach(cat => {
-      counts[cat] = (counts[cat] || 0) + 1;
-    });
-  });
 
   categorySuggestionsPopup.innerHTML = '';
   suggestionHighlightedIndex = -1;
@@ -355,11 +374,5 @@ export function addTag(val?: string | null): void {
 }
 
 export function getUsedCategories(): [string, number][] {
-  const counts: Record<string, number> = {};
-  state.entries.forEach(e => {
-    (e.categories || []).forEach(cat => {
-      counts[cat] = (counts[cat] || 0) + 1;
-    });
-  });
-  return Object.entries(counts).sort((a, b) => a[0].localeCompare(b[0]));
+  return Object.entries(getCategoryIndex().counts).sort((a, b) => a[0].localeCompare(b[0]));
 }
