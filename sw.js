@@ -1,9 +1,9 @@
 // Service Worker for App Directory PWA
-const CACHE_NAME = 'app-directory-d2ea41bb-8e0f742c';
+const CACHE_NAME = 'app-directory-e113943b-ba0f2d70';
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',
-  '/style.css',
+  '/style.min.css',
   '/app.js',
   '/manifest.webmanifest',
   '/icons/icon-192.png',
@@ -64,7 +64,7 @@ self.addEventListener('fetch', (event) => {
     }
 
     // Core app bundle & styles (app.js, style.css): Network-first with cache fallback
-    if (url.pathname.endsWith('/app.js') || url.pathname.endsWith('/style.css')) {
+    if (url.pathname.endsWith('/app.js') || url.pathname.endsWith('/style.min.css') || url.pathname.endsWith('/style.css')) {
       event.respondWith(
         fetch(req).then((networkRes) => {
           if (networkRes && networkRes.status === 200) {

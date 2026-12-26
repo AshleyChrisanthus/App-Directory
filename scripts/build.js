@@ -6,6 +6,7 @@ const rootDir = path.resolve(__dirname, '..');
 const args = new Set(process.argv.slice(2));
 const isWatch = args.has('--watch');
 const noEnv = args.has('--no-env') || args.has('--clean');
+const shouldMinify = !isWatch && !args.has('--no-minify');
 
 function readSyncWorkerUrlFromEnvFiles() {
   for (const filename of ['.env.local', '.env']) {
@@ -48,21 +49,37 @@ async function run() {
     format: 'iife',
     target: 'es2020',
     sourcemap: true,
+    minify: shouldMinify,
     define: {
       __DEFAULT_SYNC_WORKER_URL__: JSON.stringify(syncWorkerUrl)
     }
   };
 
+  const cssBuildOptions = {
+    entryPoints: [path.join(rootDir, 'style.css')],
+    bundle: false,
+    outfile: path.join(rootDir, 'style.min.css'),
+    loader: { '.css': 'css' },
+    sourcemap: true,
+    minify: shouldMinify
+  };
+
   if (isWatch) {
-    const ctx = await esbuild.context(buildOptions);
-    await ctx.watch();
+    const [jsCtx, cssCtx] = await Promise.all([
+      esbuild.context(buildOptions),
+      esbuild.context(cssBuildOptions)
+    ]);
+    await Promise.all([jsCtx.watch(), cssCtx.watch()]);
     console.log(
-      `[Build] Watching src/main.ts -> app.js (default sync worker: ${syncWorkerUrl ? 'configured' : 'none'})`
+      `[Build] Watching src/main.ts -> app.js & style.css -> style.min.css (minify: ${shouldMinify}, default sync worker: ${syncWorkerUrl ? 'configured' : 'none'})`
     );
   } else {
-    await esbuild.build(buildOptions);
+    await Promise.all([
+      esbuild.build(buildOptions),
+      esbuild.build(cssBuildOptions)
+    ]);
     console.log(
-      `[Build] app.js bundled (default sync worker: ${syncWorkerUrl ? 'configured' : 'none'})`
+      `[Build] app.js & style.min.css built (minify: ${shouldMinify}, default sync worker: ${syncWorkerUrl ? 'configured' : 'none'})`
     );
   }
 }

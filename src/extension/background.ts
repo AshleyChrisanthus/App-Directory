@@ -170,32 +170,32 @@ function isTrustedAppDirectorySender(sender?: chrome.runtime.MessageSender): boo
   return isAppDirectoryTab(sender?.url || sender?.tab?.url, sender?.tab?.title);
 }
 
-// ── Auto-Upgrade Open Tabs on Install/Reload ──────────────
+// ── Auto-Upgrade Open App Directory Tabs on Install/Reload ──
 chrome.runtime.onInstalled.addListener(async () => {
   try {
     const tabs = await chrome.tabs.query({});
-    for (const tab of tabs) {
-      if (!tab.id || !tab.url) continue;
-      const u = tab.url.toLowerCase();
-      if (
-        u.startsWith('chrome://') ||
-        u.startsWith('edge://') ||
-        u.startsWith('about:') ||
-        u.startsWith('chrome-extension://')
-      ) {
-        continue;
-      }
+    const upgradeTasks = tabs
+      .filter((tab) => {
+        if (!tab.id || !tab.url) return false;
+        const u = tab.url.toLowerCase();
+        if (
+          u.startsWith('chrome://') ||
+          u.startsWith('edge://') ||
+          u.startsWith('about:') ||
+          u.startsWith('chrome-extension://')
+        ) {
+          return false;
+        }
+        return isAppDirectoryTab(tab.url, tab.title);
+      })
+      .map((tab) =>
+        chrome.scripting.executeScript({
+          target: { tabId: tab.id! },
+          files: ['dist/bridge.js']
+        })
+      );
 
-      const isAppDir = isAppDirectoryTab(tab.url, tab.title);
-      const scriptFile = isAppDir ? 'dist/bridge.js' : 'dist/content.js';
-
-      try {
-        await chrome.scripting.executeScript({
-          target: { tabId: tab.id },
-          files: [scriptFile]
-        });
-      } catch (_) {}
-    }
+    await Promise.allSettled(upgradeTasks);
   } catch (_) {}
 });
 

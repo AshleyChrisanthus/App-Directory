@@ -42,20 +42,6 @@
       ],
       "js": ["dist/bridge.js"],
       "run_at": "document_idle"
-    },
-    {
-      "matches": [
-        "http://*/*",
-        "https://*/*",
-        "file://*/*"
-      ],
-      "exclude_matches": [
-        "https://smooth-harbor-jsy6.here.now/*",
-        "file://*/*App%20Directory/*",
-        "file://*/*app-directory/*"
-      ],
-      "js": ["dist/content.js"],
-      "run_at": "document_idle"
     }
   ],
   "commands": {
@@ -68,8 +54,8 @@
     },
     "add-to-app-directory": {
       "suggested_key": {
-        "default": "Alt+A",
-        "mac": "Alt+A"
+        "default": "Alt+S",
+        "mac": "Alt+S"
       },
       "description": "Add current website to App Directory"
     },

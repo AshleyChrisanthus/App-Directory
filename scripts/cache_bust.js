@@ -4,7 +4,7 @@ const crypto = require('crypto');
 
 function computeFileHash(filePath) {
   if (!fs.existsSync(filePath)) {
-    throw new Error(`File not found: ${filePath}`);
+    throw new Error(`File not found: ${filePath}. Run "npm run build" first.`);
   }
   const content = fs.readFileSync(filePath);
   return crypto.createHash('sha256').update(content).digest('hex').slice(0, 8);
@@ -12,7 +12,7 @@ function computeFileHash(filePath) {
 
 function updateCacheBusting(rootDir = path.resolve(__dirname, '..')) {
   const indexPath = path.join(rootDir, 'index.html');
-  const stylePath = path.join(rootDir, 'style.css');
+  const stylePath = path.join(rootDir, 'style.min.css');
   const appPath = path.join(rootDir, 'app.js');
 
   if (!fs.existsSync(indexPath)) {
@@ -25,17 +25,17 @@ function updateCacheBusting(rootDir = path.resolve(__dirname, '..')) {
   let indexContent = fs.readFileSync(indexPath, 'utf8');
   let hasChanges = false;
 
-  // Replace style.css with style.css?v=<hash>
-  const styleRegex = /href=["']style\.css(?:\?v=[^"']+)?["']/i;
-  const newStyleRef = `href="style.css?v=${styleHash}"`;
+  // Replace style.css or style.min.css with style.min.css?v=<hash>
+  const styleRegex = /href=["']style(?:\.min)?\.css(?:\?v=[^"']+)?["']/i;
+  const newStyleRef = `href="style.min.css?v=${styleHash}"`;
   const currentStyleMatch = indexContent.match(styleRegex);
 
   if (currentStyleMatch && currentStyleMatch[0] !== newStyleRef) {
     indexContent = indexContent.replace(styleRegex, newStyleRef);
     hasChanges = true;
-    console.log(`[Cache-Bust] Updated style.css version -> ${styleHash}`);
+    console.log(`[Cache-Bust] Updated style.min.css version -> ${styleHash}`);
   } else {
-    console.log(`[Cache-Bust] style.css unchanged (${styleHash})`);
+    console.log(`[Cache-Bust] style.min.css unchanged (${styleHash})`);
   }
 
   // Replace app.js with app.js?v=<hash>
