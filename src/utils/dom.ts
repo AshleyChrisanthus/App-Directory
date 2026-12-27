@@ -1,4 +1,5 @@
 import { KNOWN_APP_ICONS } from '../core/constants';
+import { announce, type AnnouncementPoliteness } from './announcer';
 
 const shortDateFormatter =
   typeof Intl !== 'undefined'
@@ -34,7 +35,12 @@ export function escapeHtml(str?: string | null): string {
     .replace(/'/g, '&#39;');
 }
 
-export function showToast(message: string, duration = 3000): void {
+export function showToast(
+  message: string,
+  duration = 3000,
+  politeness: AnnouncementPoliteness = 'polite'
+): void {
+  announce(message, politeness);
   const container = document.getElementById('toastContainer');
   if (!container) return;
   const toast = document.createElement('div');
@@ -42,6 +48,75 @@ export function showToast(message: string, duration = 3000): void {
   toast.textContent = message;
   container.appendChild(toast);
   setTimeout(() => toast.remove(), duration);
+}
+
+export interface IconButtonOptions {
+  ariaLabel: string;
+  iconHtml: string;
+  className?: string;
+  title?: string;
+  id?: string;
+  type?: 'button' | 'submit' | 'reset';
+  ariaPressed?: boolean;
+  disabled?: boolean;
+  attrs?: Record<string, string>;
+}
+
+/**
+ * Builds an accessible icon-only <button> DOM element requiring a non-empty ariaLabel
+ * and wrapping decorative icon/emoji content in aria-hidden="true".
+ */
+export function createIconButton(options: IconButtonOptions): HTMLButtonElement {
+  const label = options.ariaLabel.trim();
+  if (!label) {
+    throw new Error('createIconButton requires a non-empty ariaLabel');
+  }
+  const btn = document.createElement('button');
+  btn.type = options.type || 'button';
+  if (options.id) btn.id = options.id;
+  if (options.className) btn.className = options.className;
+  btn.setAttribute('aria-label', label);
+  if (options.title !== undefined) btn.title = options.title;
+  if (options.ariaPressed !== undefined) {
+    btn.setAttribute('aria-pressed', String(options.ariaPressed));
+  }
+  if (options.disabled) btn.disabled = true;
+  if (options.attrs) {
+    for (const [k, v] of Object.entries(options.attrs)) {
+      btn.setAttribute(k, v);
+    }
+  }
+  const iconSpan = document.createElement('span');
+  iconSpan.setAttribute('aria-hidden', 'true');
+  iconSpan.innerHTML = options.iconHtml;
+  btn.appendChild(iconSpan);
+  return btn;
+}
+
+/**
+ * Builds an accessible icon-only <button> HTML string requiring a non-empty ariaLabel
+ * and wrapping decorative icon/emoji content in aria-hidden="true".
+ */
+export function renderIconButtonHtml(options: IconButtonOptions): string {
+  const label = options.ariaLabel.trim();
+  if (!label) {
+    throw new Error('renderIconButtonHtml requires a non-empty ariaLabel');
+  }
+  const attrParts = [
+    `type="${escapeHtml(options.type || 'button')}"`,
+    options.id ? `id="${escapeHtml(options.id)}"` : '',
+    options.className ? `class="${escapeHtml(options.className)}"` : '',
+    `aria-label="${escapeHtml(label)}"`,
+    options.title !== undefined ? `title="${escapeHtml(options.title)}"` : '',
+    options.ariaPressed !== undefined ? `aria-pressed="${options.ariaPressed ? 'true' : 'false'}"` : '',
+    options.disabled ? 'disabled' : ''
+  ].filter(Boolean);
+  if (options.attrs) {
+    for (const [k, v] of Object.entries(options.attrs)) {
+      attrParts.push(`${escapeHtml(k)}="${escapeHtml(v)}"`);
+    }
+  }
+  return `<button ${attrParts.join(' ')}><span aria-hidden="true">${options.iconHtml}</span></button>`;
 }
 
 export function generateId(): string {

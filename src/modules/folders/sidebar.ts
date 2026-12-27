@@ -2,7 +2,7 @@ import type { Folder, ActiveFolderId } from '../../types';
 import { SIDEBAR_STATE_KEY } from '../../core/constants';
 import { state } from '../../core/state';
 import { getLatestStoredEntries, saveEntry, saveEntriesBatch, saveFolder, deleteStoredFolder } from '../../core/storage';
-import { escapeHtml, showToast } from '../../utils/dom';
+import { createIconButton, escapeHtml, showToast } from '../../utils/dom';
 import {
   isUserCollectionId,
   getEntryFolderIds,
@@ -353,7 +353,13 @@ export function renderFoldersSidebar(
     sidebarQuickViews.querySelectorAll('.sidebar-nav-item').forEach(item => {
       const el = item as HTMLElement;
       const fid = el.getAttribute('data-folder-id') || 'all';
-      el.classList.toggle('active', fid === state.activeFolderId);
+      const isActive = fid === state.activeFolderId;
+      el.classList.toggle('active', isActive);
+      if (isActive) {
+        el.setAttribute('aria-current', 'page');
+      } else {
+        el.removeAttribute('aria-current');
+      }
       setupFolderDropTarget(el, fid, onFolderChanged);
     });
   }
@@ -390,24 +396,24 @@ export function renderFoldersSidebar(
     const actions = document.createElement('div');
     actions.className = 'sidebar-item-actions';
 
-    const editBtn = document.createElement('button');
-    editBtn.type = 'button';
-    editBtn.className = 'sidebar-action-btn edit-folder-action';
-    editBtn.title = `Edit collection ${folder.name}`;
-    editBtn.setAttribute('aria-label', `Edit collection ${folder.name}`);
-    editBtn.innerHTML = '<span aria-hidden="true">✏️</span>';
+    const editBtn = createIconButton({
+      className: 'sidebar-action-btn edit-folder-action',
+      ariaLabel: `Edit collection ${folder.name}`,
+      title: `Edit collection ${folder.name}`,
+      iconHtml: '✏️'
+    });
     editBtn.addEventListener('click', e => {
       e.stopPropagation();
       if (onEditFolder) onEditFolder(folder.id);
       else openFolderModal(folder.id);
     });
 
-    const deleteBtn = document.createElement('button');
-    deleteBtn.type = 'button';
-    deleteBtn.className = 'sidebar-action-btn delete-folder-action';
-    deleteBtn.title = `Delete collection ${folder.name}`;
-    deleteBtn.setAttribute('aria-label', `Delete collection ${folder.name}`);
-    deleteBtn.innerHTML = '<span aria-hidden="true">🗑️</span>';
+    const deleteBtn = createIconButton({
+      className: 'sidebar-action-btn delete-folder-action',
+      ariaLabel: `Delete collection ${folder.name}`,
+      title: `Delete collection ${folder.name}`,
+      iconHtml: '🗑️'
+    });
     deleteBtn.addEventListener('click', e => {
       e.stopPropagation();
       deleteFolder(folder.id, onFolderChanged);

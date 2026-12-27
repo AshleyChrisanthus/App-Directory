@@ -3,20 +3,18 @@ import { DEFAULT_CLOUDFLARE_WORKER_URL, validateSyncEndpoint } from './backend';
 import { generateQrSvg } from './qr';
 import { QrCameraScanner } from './scanner';
 import { escapeHtml, showToast } from '../../utils/dom';
+import { modalDialogController } from '../../utils/dialog';
+import { clearFormErrors, setFieldError } from '../../utils/formValidation';
 
 let scanner: QrCameraScanner | null = null;
 
 export function openSyncModal(): void {
   const backdrop = document.getElementById('syncModalBackdrop');
   if (!backdrop) return;
+  const dialogEl = backdrop.querySelector<HTMLElement>('.sync-modal-dialog') || backdrop;
 
   renderSyncModalContent();
   backdrop.classList.add('active');
-
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') closeSyncModal();
-  };
-  window.addEventListener('keydown', onKeyDown);
 
   const unsubscribe = syncManager.onStatusChange(() => {
     if (backdrop.classList.contains('active')) {
@@ -25,13 +23,19 @@ export function openSyncModal(): void {
   });
 
   (backdrop as any).__cleanup = () => {
-    window.removeEventListener('keydown', onKeyDown);
     unsubscribe();
     if (scanner) {
       scanner.stop();
       scanner = null;
     }
   };
+
+  modalDialogController.open({
+    backdropEl: backdrop,
+    dialogEl,
+    initialFocus: () => backdrop.querySelector<HTMLElement>('button, input, textarea') || dialogEl,
+    onRequestClose: closeSyncModal
+  });
 }
 
 export function closeSyncModal(): void {
@@ -42,11 +46,16 @@ export function closeSyncModal(): void {
     (backdrop as any).__cleanup();
   }
   backdrop.classList.remove('active');
+  modalDialogController.close(backdrop);
 }
 
 function renderSyncModalContent(): void {
   const bodyEl = document.getElementById('syncModalBody');
   if (!bodyEl) return;
+  const previousActiveId =
+    document.activeElement instanceof HTMLElement && bodyEl.contains(document.activeElement)
+      ? document.activeElement.id
+      : '';
 
   const isConfigured = syncManager.isConfigured();
   const config = syncManager.getConfig();
@@ -72,12 +81,12 @@ function renderSyncModalContent(): void {
       </div>
       ${replacingWarning}
       <div class="sync-form-group" style="margin-top: 12px;">
-        <label class="sync-label">Target Vault ID</label>
-        <input type="text" class="sync-input" value="${escapeHtml(pendingPairing.vaultId)}" readonly style="font-family: monospace; font-size: 12px;" />
+        <label class="sync-label" for="syncPendingVaultIdInput">Target Vault ID</label>
+        <input id="syncPendingVaultIdInput" type="text" class="sync-input" value="${escapeHtml(pendingPairing.vaultId)}" readonly style="font-family: monospace; font-size: 12px;" />
       </div>
       <div class="sync-form-group" style="margin-top: 10px;">
-        <label class="sync-label">Sync Server Origin</label>
-        <input type="text" class="sync-input" value="${escapeHtml(pendingPairing.customEndpoint || pendingPairing.endpointOrigin)}" readonly style="font-family: monospace; font-size: 12px;" />
+        <label class="sync-label" for="syncPendingEndpointOriginInput">Sync Server Origin</label>
+        <input id="syncPendingEndpointOriginInput" type="text" class="sync-input" value="${escapeHtml(pendingPairing.customEndpoint || pendingPairing.endpointOrigin)}" readonly style="font-family: monospace; font-size: 12px;" />
       </div>
       <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 20px;">
         <button type="button" class="btn btn-ghost" id="btnCancelPendingPairing">Cancel</button>
@@ -141,7 +150,7 @@ function renderSyncModalContent(): void {
         </div>
 
         <div class="sync-form-group">
-          <label class="sync-label">Pairing Link or Key</label>
+          <label class="sync-label" for="syncPairingInput">Pairing Link or Key</label>
           <textarea id="syncPairingInput" class="sync-input" rows="2" placeholder="Paste pairing link or secret key..."></textarea>
         </div>
 
@@ -212,7 +221,7 @@ function renderSyncModalContent(): void {
         </div>
 
         <div class="sync-form-group" style="margin-top: 14px;">
-          <label class="sync-label">Pairing URL (Fragment contains secret key):</label>
+          <label class="sync-label" for="syncPairingUrlInput">Pairing URL (Fragment contains secret key):</label>
           <div style="display: flex; gap: 6px;">
             <input type="text" class="sync-input" id="syncPairingUrlInput" value="${escapeHtml(pairingUrl)}" readonly />
             <button type="button" class="btn btn-secondary btn-sm" id="btnCopyPairingUrl" title="Copy pairing URL">Copy</button>
@@ -220,8 +229,8 @@ function renderSyncModalContent(): void {
         </div>
 
         <div class="sync-form-group" style="margin-top: 10px;">
-          <label class="sync-label">Vault ID:</label>
-          <input type="text" class="sync-input" value="${escapeHtml(config?.vaultId || '')}" readonly style="font-family: monospace; font-size: 11px;" />
+          <label class="sync-label" for="syncVaultIdInput">Vault ID:</label>
+          <input id="syncVaultIdInput" type="text" class="sync-input" value="${escapeHtml(config?.vaultId || '')}" readonly style="font-family: monospace; font-size: 11px;" />
         </div>
 
         <div class="sync-form-group" style="margin-top: 10px;">
@@ -251,6 +260,12 @@ function renderSyncModalContent(): void {
 
   bodyEl.innerHTML = bodyHtml;
   attachSyncModalEvents();
+  if (previousActiveId) {
+    const restored = document.getElementById(previousActiveId);
+    if (restored && bodyEl.contains(restored) && typeof restored.focus === 'function') {
+      restored.focus();
+    }
+  }
 }
 
 function attachSyncModalEvents(): void {
@@ -297,11 +312,14 @@ function attachSyncModalEvents(): void {
   const btnCreate = backdrop.querySelector('#btnCreateNewVault');
   if (btnCreate) {
     btnCreate.addEventListener('click', async () => {
+      clearFormErrors(backdrop);
       const endpoint = (setupEndpointInput?.value || DEFAULT_CLOUDFLARE_WORKER_URL).trim();
       try {
         validateSyncEndpoint(endpoint);
       } catch (err: any) {
-        showToast(err?.message || 'Please enter a valid HTTPS Sync Server URL.');
+        const msg = err?.message || 'Please enter a valid HTTPS Sync Server URL.';
+        setFieldError(setupEndpointInput, msg);
+        showToast(msg, 3000, 'assertive');
         setupEndpointInput?.focus();
         return;
       }
@@ -374,9 +392,13 @@ function attachSyncModalEvents(): void {
   const btnSubmitJoin = backdrop.querySelector('#btnSubmitJoin');
   if (btnSubmitJoin && pairingInput) {
     btnSubmitJoin.addEventListener('click', async () => {
+      clearFormErrors(backdrop);
       const raw = pairingInput.value.trim();
       if (!raw) {
-        showToast('Please enter a pairing link or secret key.');
+        const msg = 'Please enter a pairing link or secret key.';
+        setFieldError(pairingInput, msg);
+        showToast(msg, 3000, 'assertive');
+        pairingInput.focus();
         return;
       }
 
@@ -404,7 +426,10 @@ function attachSyncModalEvents(): void {
       }
 
       if (!vaultId || !secretKey) {
-        showToast('Invalid pairing format. Expected link or vaultId:secretKey.');
+        const msg = 'Invalid pairing format. Expected link or vaultId:secretKey.';
+        setFieldError(pairingInput, msg);
+        showToast(msg, 3000, 'assertive');
+        pairingInput.focus();
         return;
       }
 
@@ -412,7 +437,9 @@ function attachSyncModalEvents(): void {
         try {
           customEndpoint = validateSyncEndpoint(customEndpoint || '');
         } catch (err: any) {
-          showToast(err?.message || 'Please enter a valid HTTPS Sync Server URL.');
+          const msg = err?.message || 'Please enter a valid HTTPS Sync Server URL.';
+          setFieldError(setupEndpointInput, msg);
+          showToast(msg, 3000, 'assertive');
           setupEndpointInput?.focus();
           return;
         }
@@ -459,13 +486,16 @@ function attachSyncModalEvents(): void {
   const activeEndpointInput = backdrop.querySelector('#syncActiveEndpointInput') as HTMLInputElement | null;
   if (btnSaveSyncEndpoint && activeEndpointInput) {
     btnSaveSyncEndpoint.addEventListener('click', () => {
+      clearFormErrors(backdrop);
       const val = activeEndpointInput.value.trim();
       try {
         syncManager.updateEndpoint(val);
         showToast('Sync server endpoint updated!');
         renderSyncModalContent();
       } catch (err: any) {
-        showToast(err?.message || 'Please enter a valid HTTPS Sync Server URL.');
+        const msg = err?.message || 'Please enter a valid HTTPS Sync Server URL.';
+        setFieldError(activeEndpointInput, msg);
+        showToast(msg, 3000, 'assertive');
         activeEndpointInput.focus();
       }
     });

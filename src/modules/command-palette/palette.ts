@@ -2,6 +2,9 @@ import type { BookmarkEntry, Folder } from '../../types';
 import { PIN_FAVORITES_KEY } from '../../core/constants';
 import { state } from '../../core/state';
 import { getDomain, escapeHtml, showToast, debounce, type DebouncedFunction } from '../../utils/dom';
+import { announceDebounced } from '../../utils/announcer';
+import { modalDialogController } from '../../utils/dialog';
+import { initComboboxListbox, type ComboboxListboxController } from '../../utils/ariaWidgets';
 import { getEntryFolderIds } from '../../utils/collections';
 
 export interface CommandPaletteCallbacks {
@@ -59,6 +62,7 @@ let paletteShowMoreRowEl: HTMLElement | null = null;
 let paletteNonBookmarkCount = 0;
 let paletteIsCappedQuery = false;
 let paletteRenderDebounced: DebouncedFunction<(q: string) => void> | null = null;
+let paletteCombobox: ComboboxListboxController | null = null;
 const boundPaletteResults = new WeakSet<HTMLElement>();
 
 function buildPaletteFolderIndex(): PaletteFolderIndex {
@@ -103,17 +107,24 @@ function updatePaletteMatchCountLabel(): void {
 
   const totalBookmarks = paletteMatchedBookmarks.length;
   const totalAll = paletteNonBookmarkCount + totalBookmarks;
-  if (paletteIsCappedQuery && paletteRenderedBookmarkCount < totalBookmarks) {
-    paletteMatchCount.textContent = `Showing ${paletteRenderedBookmarkCount} of ${totalBookmarks} sites (${totalAll} items)`;
-  } else {
-    paletteMatchCount.textContent = `${totalAll} item${totalAll !== 1 ? 's' : ''}`;
+  const text =
+    paletteIsCappedQuery && paletteRenderedBookmarkCount < totalBookmarks
+      ? `Showing ${paletteRenderedBookmarkCount} of ${totalBookmarks} sites (${totalAll} items)`
+      : `${totalAll} item${totalAll !== 1 ? 's' : ''}`;
+  paletteMatchCount.textContent = text;
+  if (paletteIsCappedQuery) {
+    announceDebounced('palette-count', text, 400);
   }
 }
 
 function createPaletteRowElement(item: PaletteItem, itemIdx: number): HTMLElement {
   const row = document.createElement('div');
-  row.className = `palette-item${itemIdx === paletteSelectedIndex ? ' is-selected' : ''}`;
+  const isSelected = itemIdx === paletteSelectedIndex;
+  row.className = `palette-item${isSelected ? ' is-selected' : ''}`;
+  row.id = `palette-opt-${itemIdx}`;
   row.setAttribute('data-index', String(itemIdx));
+  row.setAttribute('role', 'option');
+  row.setAttribute('aria-selected', String(isSelected));
 
   const iconHtml = item.iconUrl
     ? `<div class="palette-item-icon"><img src="${escapeHtml(item.iconUrl)}" alt=""></div>`
@@ -142,8 +153,11 @@ function buildShowMoreRow(itemIdx: number, remaining: number): HTMLElement {
   const nextCount = Math.min(PALETTE_BOOKMARK_BATCH, remaining);
   const row = document.createElement('div');
   row.className = 'palette-item palette-show-more';
+  row.id = `palette-opt-${itemIdx}`;
   row.setAttribute('data-index', String(itemIdx));
   row.setAttribute('data-action', 'show-more');
+  row.setAttribute('role', 'option');
+  row.setAttribute('aria-selected', 'false');
   row.innerHTML = `
     <div class="palette-item-info" style="text-align:center;">
       <div class="palette-item-title">Show more (${nextCount} of ${remaining} remaining)</div>
@@ -269,6 +283,7 @@ function updatePaletteHiddenToggleUI(): void {
 
 export function openCommandPalette(callbacks: CommandPaletteCallbacks): void {
   const commandPaletteBackdrop = document.getElementById('commandPaletteBackdrop');
+  const commandPaletteModal = document.getElementById('commandPaletteModal');
   const commandPaletteInput = document.getElementById('commandPaletteInput') as HTMLInputElement | null;
   const commandPaletteClearBtn = document.getElementById('commandPaletteClearBtn');
 
@@ -279,11 +294,20 @@ export function openCommandPalette(callbacks: CommandPaletteCallbacks): void {
   commandPaletteBackdrop.style.display = 'flex';
   commandPaletteInput.value = '';
   if (commandPaletteClearBtn) commandPaletteClearBtn.style.display = 'none';
+  paletteCombobox?.setExpanded(true);
   paletteSelectedIndex = 0;
   renderCommandPaletteResults('', callbacks);
-  setTimeout(() => {
-    commandPaletteInput.focus();
-  }, 40);
+
+  if (commandPaletteModal) {
+    modalDialogController.open({
+      backdropEl: commandPaletteBackdrop,
+      dialogEl: commandPaletteModal,
+      initialFocus: commandPaletteInput,
+      onRequestClose: closeCommandPalette
+    });
+  } else {
+    setTimeout(() => commandPaletteInput.focus(), 40);
+  }
 }
 
 export function closeCommandPalette(): void {
@@ -293,7 +317,9 @@ export function closeCommandPalette(): void {
   const commandPaletteBackdrop = document.getElementById('commandPaletteBackdrop');
   if (!commandPaletteBackdrop) return;
   isCommandPaletteOpen = false;
+  paletteCombobox?.setExpanded(false);
   commandPaletteBackdrop.style.display = 'none';
+  modalDialogController.close(commandPaletteBackdrop);
 }
 
 export function toggleCommandPalette(callbacks: CommandPaletteCallbacks): void {
@@ -308,13 +334,20 @@ export function updatePaletteSelection(): void {
   const nextEl = paletteRowElements[paletteSelectedIndex] || null;
   if (paletteSelectedRowEl && paletteSelectedRowEl !== nextEl) {
     paletteSelectedRowEl.classList.remove('is-selected');
+    if (typeof paletteSelectedRowEl.setAttribute === 'function') {
+      paletteSelectedRowEl.setAttribute('aria-selected', 'false');
+    }
   }
   if (nextEl) {
     nextEl.classList.add('is-selected');
+    if (typeof nextEl.setAttribute === 'function') {
+      nextEl.setAttribute('aria-selected', 'true');
+    }
     if (typeof nextEl.scrollIntoView === 'function') {
       nextEl.scrollIntoView({ block: 'nearest' });
     }
   }
+  paletteCombobox?.setActiveOption(nextEl);
   paletteSelectedRowEl = nextEl;
 }
 
@@ -710,6 +743,8 @@ export function renderCommandPaletteResults(rawQuery: string, callbacks: Command
       </div>
     `;
     if (paletteMatchCount) paletteMatchCount.textContent = '0 items';
+    paletteCombobox?.setActiveOption(null);
+    if (query) announceDebounced('palette-count', '0 items', 400);
     return;
   }
 
@@ -792,6 +827,11 @@ export function initCommandPalette(callbacks: CommandPaletteCallbacks): void {
   const commandPaletteEscBadge = document.getElementById('commandPaletteEscBadge');
   const commandPaletteHiddenToggle = document.getElementById('commandPaletteHiddenToggle');
   const cmdPaletteKbdLabel = document.getElementById('cmdPaletteKbdLabel');
+
+  const commandPaletteResults = document.getElementById('commandPaletteResults');
+  if (commandPaletteInput && commandPaletteResults) {
+    paletteCombobox = initComboboxListbox(commandPaletteInput, commandPaletteResults);
+  }
 
   paletteRenderDebounced = debounce((q: string) => {
     paletteSelectedIndex = 0;

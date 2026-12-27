@@ -2,6 +2,8 @@ import type { Folder, BookmarkEntry } from '../../types';
 import { state } from '../../core/state';
 import { getLatestStoredEntries, saveEntriesBatch, saveFolder } from '../../core/storage';
 import { escapeHtml, showToast, getFaviconUrl } from '../../utils/dom';
+import { modalDialogController } from '../../utils/dialog';
+import { clearFormErrors, focusFirstInvalid, setFieldError } from '../../utils/formValidation';
 import {
   getEntryFolderIds,
   entryBelongsToCollection,
@@ -42,12 +44,19 @@ export function openFolderModal(folderId: string | null = null, onCreatedCallbac
   }
 
   renderFolderEmojiQuickRow();
+  const folderForm = document.getElementById('folderForm');
+  clearFormErrors(folderForm);
+  const folderModal = document.getElementById('folderModal');
   if (folderModalBackdrop) {
     folderModalBackdrop.classList.add('active');
-  }
-  document.body.style.overflow = 'hidden';
-  if (folderNameInput) {
-    setTimeout(() => folderNameInput.focus(), 60);
+    if (folderModal) {
+      modalDialogController.open({
+        backdropEl: folderModalBackdrop,
+        dialogEl: folderModal,
+        initialFocus: folderNameInput || folderModal,
+        onRequestClose: closeFolderModal
+      });
+    }
   }
 }
 
@@ -56,25 +65,24 @@ export function closeFolderModal(): void {
   const folderModalBackdrop = document.getElementById('folderModalBackdrop');
   if (folderModalBackdrop) {
     folderModalBackdrop.classList.remove('active');
-  }
-  const modalBackdrop = document.getElementById('modalBackdrop');
-  const isMainModalActive = modalBackdrop && modalBackdrop.classList.contains('active');
-  if (!isMainModalActive) {
-    document.body.style.overflow = '';
+    modalDialogController.close(folderModalBackdrop);
   }
   inlineFolderCallback = null;
 }
 
 export function saveFolderForm(e: Event, onFolderUpdated?: () => void): void {
   e.preventDefault();
+  const folderForm = document.getElementById('folderForm');
   const folderNameInput = document.getElementById('folderNameInput') as HTMLInputElement | null;
   const folderIconInput = document.getElementById('folderIconInput') as HTMLInputElement | null;
   const folderColorInput = document.getElementById('folderColorInput') as HTMLInputElement | null;
 
   if (!folderNameInput) return;
+  clearFormErrors(folderForm);
   const name = folderNameInput.value.trim();
   if (!name) {
-    folderNameInput.focus();
+    setFieldError(folderNameInput, 'Please enter a collection name.');
+    focusFirstInvalid(folderForm);
     return;
   }
   const icon = (folderIconInput && folderIconInput.value.trim()) || '📁';
@@ -159,18 +167,25 @@ export function openAddBookmarksModal(onSuccess?: () => void): void {
 
   if (addBmFilterPills) {
     addBmFilterPills.querySelectorAll('.pill-filter-btn').forEach(btn => {
-      btn.classList.toggle('active', btn.getAttribute('data-source') === 'all');
+      const active = btn.getAttribute('data-source') === 'all';
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
     });
   }
 
   renderAddBookmarksList();
 
+  const addBookmarksModal = document.getElementById('addBookmarksModal');
   if (addBookmarksModalBackdrop) {
     addBookmarksModalBackdrop.classList.add('active');
-    document.body.style.overflow = 'hidden';
-    setTimeout(() => {
-      if (addBmSearchInput) addBmSearchInput.focus();
-    }, 60);
+    if (addBookmarksModal) {
+      modalDialogController.open({
+        backdropEl: addBookmarksModalBackdrop,
+        dialogEl: addBookmarksModal,
+        initialFocus: addBmSearchInput || addBookmarksModal,
+        onRequestClose: closeAddBookmarksModal
+      });
+    }
   }
 }
 
@@ -178,8 +193,8 @@ export function closeAddBookmarksModal(): void {
   const addBookmarksModalBackdrop = document.getElementById('addBookmarksModalBackdrop');
   if (addBookmarksModalBackdrop) {
     addBookmarksModalBackdrop.classList.remove('active');
+    modalDialogController.close(addBookmarksModalBackdrop);
   }
-  document.body.style.overflow = '';
 }
 
 export function renderAddBookmarksList(): void {
@@ -228,7 +243,7 @@ export function renderAddBookmarksList(): void {
 
     item.innerHTML = `
       <div class="add-bm-item-left">
-        <input type="checkbox" class="add-bm-checkbox" ${isSelected ? 'checked' : ''}>
+        <input type="checkbox" class="add-bm-checkbox" aria-label="Select ${escapeHtml(entry.name)}" ${isSelected ? 'checked' : ''}>
         <div class="add-bm-item-icon">
           <img src="${escapeHtml(iconUrl)}" alt="">
         </div>

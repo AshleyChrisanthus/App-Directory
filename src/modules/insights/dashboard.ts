@@ -158,21 +158,21 @@ export function renderInsightsDashboard(
       const siteIcon = site.iconUrl || site.icon;
       const safeVisits = normalizeVisitCount(site.visitCount);
       html += `
-        <div class="speed-dial-card" data-id="${escapeHtml(site.id)}" title="Launch ${escapeHtml(
+        <button type="button" class="speed-dial-card" data-id="${escapeHtml(site.id)}" title="Launch ${escapeHtml(
         site.name
-      )} (${escapeHtml(String(safeVisits))} visits)">
+      )} (${escapeHtml(String(safeVisits))} visits)" aria-label="Launch ${escapeHtml(site.name)} (${escapeHtml(String(safeVisits))} visit${safeVisits !== 1 ? 's' : ''})">
           <div class="speed-dial-icon">
             ${
               siteIcon
                 ? `<img src="${escapeHtml(siteIcon)}" alt="" onerror="this.parentElement.innerHTML='🌐'">`
-                : '🌐'
+                : '<span aria-hidden="true">🌐</span>'
             }
           </div>
           <div class="speed-dial-info">
             <span class="speed-dial-name">${escapeHtml(site.name)}</span>
-            <span class="speed-dial-visits">🚀 ${escapeHtml(String(safeVisits))} visit${safeVisits !== 1 ? 's' : ''}</span>
+            <span class="speed-dial-visits"><span aria-hidden="true">🚀</span> ${escapeHtml(String(safeVisits))} visit${safeVisits !== 1 ? 's' : ''}</span>
           </div>
-        </div>
+        </button>
       `;
     });
   }
@@ -206,13 +206,13 @@ export function renderInsightsDashboard(
       const domain = getDomain(site.url);
       const siteIcon = site.iconUrl || site.icon;
       html += `
-        <div class="recent-item" data-id="${escapeHtml(site.id)}" title="Open ${escapeHtml(site.name)}">
+        <button type="button" class="recent-item" data-id="${escapeHtml(site.id)}" title="Open ${escapeHtml(site.name)}" aria-label="Open ${escapeHtml(site.name)} (${escapeHtml(domain)})">
           <div class="recent-left">
             <div class="recent-icon">
               ${
                 siteIcon
                   ? `<img src="${escapeHtml(siteIcon)}" alt="" onerror="this.parentElement.innerHTML='🌐'">`
-                  : '🌐'
+                  : '<span aria-hidden="true">🌐</span>'
               }
             </div>
             <div>
@@ -221,7 +221,7 @@ export function renderInsightsDashboard(
             </div>
           </div>
           <span class="recent-date">${timeAgo(site.dateAdded)}</span>
-        </div>
+        </button>
       `;
     });
   }
@@ -271,11 +271,11 @@ export function renderInsightsDashboard(
         else segmentClasses.push('is-dimmed');
       }
       html += `
-        <div class="${segmentClasses.join(' ')}" data-cat="${escapeHtml(cat)}" style="width: ${pct}%; background-color: ${escapeHtml(
+        <button type="button" class="${segmentClasses.join(' ')}" data-cat="${escapeHtml(cat)}" aria-pressed="${isSelected ? 'true' : 'false'}" aria-label="Filter by ${escapeHtml(cat)}: ${count} site${count !== 1 ? 's' : ''}, ${pct} percent" style="width: ${pct}%; background-color: ${escapeHtml(
         color
       )};" title="${escapeHtml(cat)}: ${count} (${pct}%) ${
         isSelected ? '• Currently filtered (Click to clear)' : '• Click to filter'
-      }"></div>
+      }"></button>
       `;
     });
     html += `</div>`;
@@ -292,15 +292,15 @@ export function renderInsightsDashboard(
         else chipClasses.push('is-dimmed');
       }
       html += `
-        <div class="${chipClasses.join(' ')}" data-cat="${escapeHtml(cat)}" style="--cat-accent: ${escapeHtml(
+        <button type="button" class="${chipClasses.join(' ')}" data-cat="${escapeHtml(cat)}" aria-pressed="${isSelected ? 'true' : 'false'}" aria-label="${isSelected ? `Clear filter for ${escapeHtml(cat)}` : `Filter by ${escapeHtml(cat)}`} (${count} site${count !== 1 ? 's' : ''}, ${pct}%)" style="--cat-accent: ${escapeHtml(
         color
       )};" title="${isSelected ? 'Active filter (Click to reset)' : 'Filter by ' + escapeHtml(cat)}">
-          <span class="category-chip-dot" style="background-color: ${escapeHtml(color)};"></span>
-          ${isSelected ? '<span class="category-chip-check">✓</span>' : ''}
+          <span class="category-chip-dot" aria-hidden="true" style="background-color: ${escapeHtml(color)};"></span>
+          ${isSelected ? '<span class="category-chip-check" aria-hidden="true">✓</span>' : ''}
           <span class="category-chip-name">${escapeHtml(cat)}</span>
           <span class="category-chip-count">(${count})</span>
           <span class="category-chip-pct">${pct}%</span>
-        </div>
+        </button>
       `;
     });
     html += `</div>`;

@@ -1,5 +1,23 @@
 import { EMOJI_CATEGORIES } from '../../utils/emoji-library';
-import { escapeHtml } from '../../utils/dom';
+import { createIconButton, escapeHtml } from '../../utils/dom';
+import { initTabList, syncTabListState } from '../../utils/ariaWidgets';
+
+const EMOJI_NAME_MAP = new Map<string, string>();
+for (const cat of EMOJI_CATEGORIES) {
+  for (const item of cat.emojis) {
+    if (!EMOJI_NAME_MAP.has(item.e)) {
+      const label = item.k.split(/\s+/).slice(0, 3).join(' ');
+      EMOJI_NAME_MAP.set(item.e, label || item.e);
+    }
+  }
+}
+
+function getEmojiLabel(emoji: string, fallbackKeywords?: string): string {
+  if (fallbackKeywords) {
+    return fallbackKeywords.split(/\s+/).slice(0, 3).join(' ') || emoji;
+  }
+  return EMOJI_NAME_MAP.get(emoji) || `Emoji ${emoji}`;
+}
 
 const DEFAULT_RECENT_EMOJIS = ['📁', '💼', '🏠', '🔬', '🛠️', '🎨', '⚡', '📚'];
 export let activeEmojiCategoryId = 'all';
@@ -42,11 +60,13 @@ export function renderFolderEmojiQuickRow(): void {
   const recents = getRecentEmojis().slice(0, 6);
 
   recents.forEach(em => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'emoji-quick-chip';
-    btn.textContent = em;
-    btn.title = `Select ${em}`;
+    const label = `Select ${getEmojiLabel(em)}`;
+    const btn = createIconButton({
+      className: 'emoji-quick-chip',
+      ariaLabel: label,
+      title: label,
+      iconHtml: escapeHtml(em)
+    });
     btn.addEventListener('click', () => selectFolderEmoji(em));
     folderEmojiQuickRow.appendChild(btn);
   });
@@ -65,6 +85,7 @@ export function renderFolderEmojiQuickRow(): void {
 
 export function updateActiveCategoryTab(): void {
   const emojiCategoryTabs = document.getElementById('emojiCategoryTabs');
+  const emojiGridContainer = document.getElementById('emojiGridContainer');
   if (!emojiCategoryTabs) return;
   const tabs = emojiCategoryTabs.querySelectorAll('.emoji-category-tab');
   tabs.forEach(t => {
@@ -74,20 +95,29 @@ export function updateActiveCategoryTab(): void {
       t.classList.remove('is-active');
     }
   });
+  if (emojiGridContainer) {
+    syncTabListState({
+      tablistEl: emojiCategoryTabs,
+      tabSelector: '.emoji-category-tab',
+      getPanelForTab: () => emojiGridContainer
+    });
+  }
 }
 
 export function renderEmojiCategoryTabs(): void {
   const emojiCategoryTabs = document.getElementById('emojiCategoryTabs');
   const emojiSearchInput = document.getElementById('emojiSearchInput') as HTMLInputElement | null;
+  const emojiGridContainer = document.getElementById('emojiGridContainer');
   if (!emojiCategoryTabs) return;
 
   if (emojiCategoryTabs.children.length === 0) {
-    const allTab = document.createElement('button');
-    allTab.type = 'button';
-    allTab.className = 'emoji-category-tab is-active';
-    allTab.setAttribute('data-cat', 'all');
-    allTab.textContent = '🌟';
-    allTab.title = 'All Emojis';
+    const allTab = createIconButton({
+      className: 'emoji-category-tab is-active',
+      ariaLabel: 'All Emojis',
+      title: 'All Emojis',
+      iconHtml: '🌟',
+      attrs: { 'data-cat': 'all', id: 'emojiTab-all' }
+    });
     allTab.addEventListener('click', e => {
       e.stopPropagation();
       activeEmojiCategoryId = 'all';
@@ -96,12 +126,13 @@ export function renderEmojiCategoryTabs(): void {
     });
     emojiCategoryTabs.appendChild(allTab);
 
-    const recentTab = document.createElement('button');
-    recentTab.type = 'button';
-    recentTab.className = 'emoji-category-tab';
-    recentTab.setAttribute('data-cat', 'recent');
-    recentTab.textContent = '🕒';
-    recentTab.title = 'Recent Emojis';
+    const recentTab = createIconButton({
+      className: 'emoji-category-tab',
+      ariaLabel: 'Recent Emojis',
+      title: 'Recent Emojis',
+      iconHtml: '🕒',
+      attrs: { 'data-cat': 'recent', id: 'emojiTab-recent' }
+    });
     recentTab.addEventListener('click', e => {
       e.stopPropagation();
       activeEmojiCategoryId = 'recent';
@@ -111,12 +142,13 @@ export function renderEmojiCategoryTabs(): void {
     emojiCategoryTabs.appendChild(recentTab);
 
     EMOJI_CATEGORIES.forEach(cat => {
-      const tab = document.createElement('button');
-      tab.type = 'button';
-      tab.className = 'emoji-category-tab';
-      tab.setAttribute('data-cat', cat.id);
-      tab.textContent = cat.icon;
-      tab.title = cat.name;
+      const tab = createIconButton({
+        className: 'emoji-category-tab',
+        ariaLabel: cat.name,
+        title: cat.name,
+        iconHtml: escapeHtml(cat.icon),
+        attrs: { 'data-cat': cat.id, id: `emojiTab-${cat.id}` }
+      });
       tab.addEventListener('click', e => {
         e.stopPropagation();
         activeEmojiCategoryId = cat.id;
@@ -125,6 +157,14 @@ export function renderEmojiCategoryTabs(): void {
       });
       emojiCategoryTabs.appendChild(tab);
     });
+
+    if (emojiGridContainer) {
+      initTabList({
+        tablistEl: emojiCategoryTabs,
+        tabSelector: '.emoji-category-tab',
+        getPanelForTab: () => emojiGridContainer
+      });
+    }
   }
 
   updateActiveCategoryTab();
@@ -163,11 +203,13 @@ export function renderEmojiGrid(categoryId = 'all', searchQuery = '') {
     grid.className = 'emoji-grid';
 
     matches.forEach(item => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'emoji-item-btn';
-      btn.textContent = item.e;
-      btn.title = item.k;
+      const label = getEmojiLabel(item.e, item.k);
+      const btn = createIconButton({
+        className: 'emoji-item-btn',
+        ariaLabel: `Select ${label}`,
+        title: item.k,
+        iconHtml: escapeHtml(item.e)
+      });
       btn.addEventListener('click', () => selectFolderEmoji(item.e));
       grid.appendChild(btn);
     });
@@ -186,10 +228,13 @@ export function renderEmojiGrid(categoryId = 'all', searchQuery = '') {
     grid.className = 'emoji-grid';
 
     recents.forEach(em => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'emoji-item-btn';
-      btn.textContent = em;
+      const label = getEmojiLabel(em);
+      const btn = createIconButton({
+        className: 'emoji-item-btn',
+        ariaLabel: `Select ${label}`,
+        title: label,
+        iconHtml: escapeHtml(em)
+      });
       btn.addEventListener('click', () => selectFolderEmoji(em));
       grid.appendChild(btn);
     });
@@ -211,10 +256,13 @@ export function renderEmojiGrid(categoryId = 'all', searchQuery = '') {
       const recGrid = document.createElement('div');
       recGrid.className = 'emoji-grid';
       recents.slice(0, 16).forEach(em => {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'emoji-item-btn';
-        btn.textContent = em;
+        const label = getEmojiLabel(em);
+        const btn = createIconButton({
+          className: 'emoji-item-btn',
+          ariaLabel: `Select ${label}`,
+          title: label,
+          iconHtml: escapeHtml(em)
+        });
         btn.addEventListener('click', () => selectFolderEmoji(em));
         recGrid.appendChild(btn);
       });
@@ -231,11 +279,13 @@ export function renderEmojiGrid(categoryId = 'all', searchQuery = '') {
     grid.className = 'emoji-grid';
 
     cat.emojis.forEach(item => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'emoji-item-btn';
-      btn.textContent = item.e;
-      btn.title = item.k;
+      const label = getEmojiLabel(item.e, item.k);
+      const btn = createIconButton({
+        className: 'emoji-item-btn',
+        ariaLabel: `Select ${label}`,
+        title: item.k,
+        iconHtml: escapeHtml(item.e)
+      });
       btn.addEventListener('click', () => selectFolderEmoji(item.e));
       grid.appendChild(btn);
     });

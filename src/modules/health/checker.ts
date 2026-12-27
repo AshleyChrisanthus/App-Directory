@@ -2,7 +2,9 @@ import type { BookmarkEntry, BookmarkHealth } from '../../types';
 import { state } from '../../core/state';
 import { getLatestStoredEntries, saveEntry, saveEntriesBatch } from '../../core/storage';
 import { DomainCircuitBreaker } from '../../core/queue';
-import { getDomain, escapeHtml, showToast, timeAgo, sanitizeHttpUrl } from '../../utils/dom';
+import { getDomain, escapeHtml, renderIconButtonHtml, showToast, timeAgo, sanitizeHttpUrl } from '../../utils/dom';
+import { modalDialogController } from '../../utils/dialog';
+import { announceThrottled } from '../../utils/announcer';
 
 let isHealthScanning = false;
 let healthAbortRequested = false;
@@ -185,10 +187,10 @@ function createHealthRowElement(entry: BookmarkEntry): HTMLDivElement {
       <div class="health-item-right">
         ${buildHealthStatusBadgeHtml(entry, isChecking)}
         <div class="health-actions-cell">
-          <button type="button" class="health-action-btn health-retest-btn" title="Re-test this link">🔄</button>
-          <button type="button" class="health-action-btn health-edit-btn" title="Edit website URL">✏️</button>
-          <button type="button" class="health-action-btn health-visit-btn" title="Open website in new tab">↗️</button>
-          <button type="button" class="health-action-btn btn-delete health-delete-btn" title="Delete bookmark">🗑️</button>
+          ${renderIconButtonHtml({ className: 'health-action-btn health-retest-btn', ariaLabel: `Re-test link for ${entry.name}`, title: 'Re-test this link', iconHtml: '🔄' })}
+          ${renderIconButtonHtml({ className: 'health-action-btn health-edit-btn', ariaLabel: `Edit website URL for ${entry.name}`, title: 'Edit website URL', iconHtml: '✏️' })}
+          ${renderIconButtonHtml({ className: 'health-action-btn health-visit-btn', ariaLabel: `Open ${entry.name} in new tab`, title: 'Open website in new tab', iconHtml: '↗️' })}
+          ${renderIconButtonHtml({ className: 'health-action-btn btn-delete health-delete-btn', ariaLabel: `Delete ${entry.name}`, title: 'Delete bookmark', iconHtml: '🗑️' })}
         </div>
       </div>
     `;
@@ -320,15 +322,25 @@ export function openHealthModal(
 
   if (healthFilterPills) {
     healthFilterPills.querySelectorAll('.pill-filter-btn').forEach(btn => {
-      btn.classList.toggle('active', btn.getAttribute('data-health') === 'all');
+      const active = btn.getAttribute('data-health') === 'all';
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
     });
   }
 
   renderHealthModalList(savedHealthEditCallback || undefined, savedHealthDeleteCallback || undefined, savedHealthUpdateCallback || undefined);
 
+  const healthModal = document.getElementById('healthModal');
   if (healthModalBackdrop) {
     healthModalBackdrop.classList.add('active');
-    document.body.style.overflow = 'hidden';
+    if (healthModal) {
+      modalDialogController.open({
+        backdropEl: healthModalBackdrop,
+        dialogEl: healthModal,
+        initialFocus: healthSearchInput || healthModal,
+        onRequestClose: closeHealthModal
+      });
+    }
   }
 }
 
@@ -339,8 +351,8 @@ export function closeHealthModal(): void {
   const healthModalBackdrop = document.getElementById('healthModalBackdrop');
   if (healthModalBackdrop) {
     healthModalBackdrop.classList.remove('active');
+    modalDialogController.close(healthModalBackdrop);
   }
-  document.body.style.overflow = '';
 }
 
 export function updateHealthSummaryCards(): void {
@@ -506,6 +518,7 @@ export async function startHealthScan(onlyBroken = false, onUpdate?: () => void)
       if (healthProgressStatusText) {
         healthProgressStatusText.textContent = `Testing (${completed}/${total}): ${item.name}…`;
       }
+      announceThrottled('health-scan', `Health scan ${pct}% complete (${completed} of ${total})`, 3000, completed === total);
     }
   }
 

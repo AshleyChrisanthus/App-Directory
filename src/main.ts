@@ -2,6 +2,8 @@ import { state } from './core/state';
 import { initStorage, reloadFromStorage, onBroadcastMessage, notifyOtherTabs } from './core/storage';
 import { PIN_FAVORITES_KEY, FILTER_MODE_KEY } from './core/constants';
 import { showToast, sanitizeHttpUrl, debounce } from './utils/dom';
+import { clearFormErrors, focusFirstInvalid, setFieldError } from './utils/formValidation';
+import { initDisclosureMenu, initTabList, syncTabListState } from './utils/ariaWidgets';
 import { isUserCollectionId } from './utils/collections';
 
 // Theme & Navigation
@@ -305,22 +307,25 @@ function handleSubmit(e: Event): void {
   if (!entryForm || !entryName || !entryUrl) return;
 
   let valid = true;
-  entryForm.querySelectorAll('.error').forEach(el => el.classList.remove('error'));
+  clearFormErrors(entryForm);
 
-  if (!entryName.value.trim()) {
-    entryName.classList.add('error');
-    valid = false;
-  }
   if (!entryUrl.value.trim()) {
-    entryUrl.classList.add('error');
+    setFieldError(entryUrl, 'Please enter a website URL.');
     valid = false;
   } else if (!sanitizeHttpUrl(entryUrl.value.trim())) {
-    entryUrl.classList.add('error');
-    showToast('Only http:// and https:// URLs are supported.');
+    setFieldError(entryUrl, 'Only http:// and https:// URLs are supported.');
+    showToast('Only http:// and https:// URLs are supported.', 3000, 'assertive');
+    valid = false;
+  }
+  if (!entryName.value.trim()) {
+    setFieldError(entryName, 'Please enter a website name.');
     valid = false;
   }
 
-  if (!valid) return;
+  if (!valid) {
+    focusFirstInvalid(entryForm);
+    return;
+  }
 
   const pendingCat = entryCategory ? entryCategory.value.trim() : '';
   if (pendingCat && !state.selectedCategories.includes(pendingCat)) {
@@ -362,17 +367,17 @@ if (modalBackdrop) {
 }
 if (entryForm) entryForm.addEventListener('submit', handleSubmit);
 
-// Escape key
+// Escape key for non-modal dropdowns (modals are managed centrally by ModalDialogController)
 document.addEventListener('keydown', (e: KeyboardEvent) => {
   if (e.key === 'Escape') {
-    closeModal();
-    closeCatModal();
-    closeThemeModal();
-    closeFolderModal();
-    closeCommandPalette();
-    closeSettingsModal();
-    if (catFilterDropdown) catFilterDropdown.classList.remove('open');
-    if (exportSplitGroup) exportSplitGroup.classList.remove('open');
+    if (catFilterDropdown && catFilterDropdown.classList.contains('open')) {
+      catFilterDropdown.classList.remove('open');
+      catFilterBtn?.setAttribute('aria-expanded', 'false');
+    }
+    if (exportSplitGroup && exportSplitGroup.classList.contains('open')) {
+      exportSplitGroup.classList.remove('open');
+      exportMenuBtn?.setAttribute('aria-expanded', 'false');
+    }
   }
 });
 
@@ -458,9 +463,22 @@ function setCatFilterHighlight(newIndex: number): void {
 }
 
 if (catFilterBtn && catFilterDropdown) {
+  const catDisclosure = catFilterMenu
+    ? initDisclosureMenu({
+        triggerEl: catFilterBtn,
+        menuEl: catFilterMenu,
+        isOpen: () => catFilterDropdown.classList.contains('open'),
+        setOpen: (open) => {
+          catFilterDropdown.classList.toggle('open', open);
+        }
+      })
+    : null;
+
   catFilterBtn.addEventListener('click', (e: MouseEvent) => {
     e.stopPropagation();
     const isOpen = catFilterDropdown.classList.toggle('open');
+    catDisclosure?.sync();
+    catFilterBtn.setAttribute('aria-expanded', String(isOpen));
     if (isOpen && catFilterSearchInput) {
       catFilterHighlightedIndex = -1;
       setTimeout(() => catFilterSearchInput.focus(), 60);
@@ -508,6 +526,7 @@ if (catFilterBtn && catFilterDropdown) {
         catFilterSearchInput.value = '';
         populateCategories(renderCardsOnly);
         catFilterDropdown.classList.remove('open');
+        catFilterBtn.setAttribute('aria-expanded', 'false');
       }
     });
 
@@ -589,6 +608,7 @@ if (catFilterBtn && catFilterDropdown) {
     manageCategoriesBtn.addEventListener('click', (e: MouseEvent) => {
       e.stopPropagation();
       catFilterDropdown.classList.remove('open');
+      catFilterBtn?.setAttribute('aria-expanded', 'false');
       openCatModal(render);
     });
   }
@@ -643,12 +663,14 @@ document.addEventListener('click', (e: MouseEvent) => {
   const target = e.target as HTMLElement | null;
   if (catFilterDropdown && !catFilterDropdown.contains(target)) {
     catFilterDropdown.classList.remove('open');
+    catFilterBtn?.setAttribute('aria-expanded', 'false');
   }
   if (tagInputWrapper && !tagInputWrapper.contains(target)) {
     hideCategorySuggestions();
   }
   if (exportSplitGroup && !exportSplitGroup.contains(target)) {
     exportSplitGroup.classList.remove('open');
+    exportMenuBtn?.setAttribute('aria-expanded', 'false');
   }
 });
 
@@ -772,18 +794,41 @@ if (applyThemeJsonBtn) applyThemeJsonBtn.addEventListener('click', () => importT
 
 
 // Theme Customizer Tabs
+const themeTabsNav = document.getElementById('themeTabsNav');
+const activateThemeTab = (btn: Element): void => {
+  document.querySelectorAll('.theme-tab-btn').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('.theme-tab-pane').forEach(p => p.classList.remove('active'));
+  btn.classList.add('active');
+  const tabId = btn.getAttribute('data-tab');
+  if (tabId) {
+    const targetPane = document.getElementById(tabId);
+    if (targetPane) targetPane.classList.add('active');
+  }
+  if (themeTabsNav) {
+    syncTabListState({
+      tablistEl: themeTabsNav,
+      tabSelector: '.theme-tab-btn',
+      getPanelForTab: tab => {
+        const id = tab.getAttribute('data-tab');
+        return id ? document.getElementById(id) : null;
+      }
+    });
+  }
+};
 document.querySelectorAll('.theme-tab-btn').forEach(btn => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('.theme-tab-btn').forEach(b => b.classList.remove('active'));
-    document.querySelectorAll('.theme-tab-pane').forEach(p => p.classList.remove('active'));
-    btn.classList.add('active');
-    const tabId = btn.getAttribute('data-tab');
-    if (tabId) {
-      const targetPane = document.getElementById(tabId);
-      if (targetPane) targetPane.classList.add('active');
-    }
-  });
+  btn.addEventListener('click', () => activateThemeTab(btn));
 });
+if (themeTabsNav) {
+  initTabList({
+    tablistEl: themeTabsNav,
+    tabSelector: '.theme-tab-btn',
+    getPanelForTab: tab => {
+      const id = tab.getAttribute('data-tab');
+      return id ? document.getElementById(id) : null;
+    },
+    onSelect: activateThemeTab
+  });
+}
 
 // Granular color pickers
 document.querySelectorAll('.color-picker-item input[type="color"]').forEach(input => {
@@ -831,32 +876,49 @@ if (exportBtn) {
   exportBtn.addEventListener('click', () => exportData());
 }
 if (exportMenuBtn && exportSplitGroup) {
+  const exportMenuEl = document.getElementById('exportMenu');
+  const exportDisclosure = exportMenuEl
+    ? initDisclosureMenu({
+        triggerEl: exportMenuBtn,
+        menuEl: exportMenuEl,
+        isOpen: () => exportSplitGroup.classList.contains('open'),
+        setOpen: (open) => {
+          exportSplitGroup.classList.toggle('open', open);
+        }
+      })
+    : null;
   exportMenuBtn.addEventListener('click', (e: MouseEvent) => {
     e.stopPropagation();
-    exportSplitGroup.classList.toggle('open');
+    const isOpen = exportSplitGroup.classList.toggle('open');
+    exportDisclosure?.sync();
+    exportMenuBtn.setAttribute('aria-expanded', String(isOpen));
   });
 }
 if (exportFolderBtn) {
   exportFolderBtn.addEventListener('click', () => {
     if (exportSplitGroup) exportSplitGroup.classList.remove('open');
+    exportMenuBtn?.setAttribute('aria-expanded', 'false');
     exportToFolderDirect(false);
   });
 }
 if (exportChangeFolderBtn) {
   exportChangeFolderBtn.addEventListener('click', () => {
     if (exportSplitGroup) exportSplitGroup.classList.remove('open');
+    exportMenuBtn?.setAttribute('aria-expanded', 'false');
     exportToFolderDirect(true);
   });
 }
 if (exportQuickBtn) {
   exportQuickBtn.addEventListener('click', () => {
     if (exportSplitGroup) exportSplitGroup.classList.remove('open');
+    exportMenuBtn?.setAttribute('aria-expanded', 'false');
     exportQuickDownload();
   });
 }
 if (exportClipboardBtn) {
   exportClipboardBtn.addEventListener('click', () => {
     if (exportSplitGroup) exportSplitGroup.classList.remove('open');
+    exportMenuBtn?.setAttribute('aria-expanded', 'false');
     exportToClipboard();
   });
 }
@@ -1169,9 +1231,14 @@ if (addBmSearchClear) {
 
 if (addBmFilterPills) {
   addBmFilterPills.querySelectorAll('.pill-filter-btn').forEach(btn => {
+    btn.setAttribute('aria-pressed', String(btn.classList.contains('active')));
     btn.addEventListener('click', () => {
-      addBmFilterPills.querySelectorAll('.pill-filter-btn').forEach(b => b.classList.remove('active'));
+      addBmFilterPills.querySelectorAll('.pill-filter-btn').forEach(b => {
+        b.classList.remove('active');
+        b.setAttribute('aria-pressed', 'false');
+      });
       btn.classList.add('active');
+      btn.setAttribute('aria-pressed', 'true');
       const source = btn.getAttribute('data-source') || 'all';
       setAddBmSourceFilter(source);
       renderAddBookmarksList();
@@ -1228,9 +1295,14 @@ if (healthSearchClear) {
 
 if (healthFilterPills) {
   healthFilterPills.querySelectorAll('.pill-filter-btn').forEach(btn => {
+    btn.setAttribute('aria-pressed', String(btn.classList.contains('active')));
     btn.addEventListener('click', () => {
-      healthFilterPills.querySelectorAll('.pill-filter-btn').forEach(b => b.classList.remove('active'));
+      healthFilterPills.querySelectorAll('.pill-filter-btn').forEach(b => {
+        b.classList.remove('active');
+        b.setAttribute('aria-pressed', 'false');
+      });
       btn.classList.add('active');
+      btn.setAttribute('aria-pressed', 'true');
       const health = btn.getAttribute('data-health') || 'all';
       setHealthFilter(health);
       renderHealthModalList();

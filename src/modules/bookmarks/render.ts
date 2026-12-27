@@ -1,7 +1,8 @@
 import type { BookmarkEntry, Folder, ViewLayoutMode } from '../../types';
 import { state } from '../../core/state';
 import { VIEW_LAYOUT_KEY } from '../../core/constants';
-import { escapeHtml, sanitizeHexColor, sanitizeHttpUrl, timeAgo, formatDateFull, getDomain } from '../../utils/dom';
+import { escapeHtml, renderIconButtonHtml, sanitizeHexColor, sanitizeHttpUrl, timeAgo, formatDateFull, getDomain } from '../../utils/dom';
+import { announceDebounced } from '../../utils/announcer';
 import { normalizeVisitCount } from '../../core/storage';
 import { getCategoryTagStyle } from '../theme/theme';
 import { renderFoldersSidebar, setActiveFolder } from '../folders/sidebar';
@@ -338,9 +339,13 @@ export function renderCard(
     : `<span class="card-title-text">${safeName}</span>`;
 
   card.innerHTML = `
-    <button type="button" class="card-favorite ${entry.isFavorite ? 'active' : ''}" aria-pressed="${entry.isFavorite ? 'true' : 'false'}" aria-label="${entry.isFavorite ? `Unpin ${safeName} from favorites` : `Pin ${safeName} to favorites`}" title="${entry.isFavorite ? 'Unpin from favorites' : 'Pin to favorites'}">
-      <span aria-hidden="true">${entry.isFavorite ? '★' : '☆'}</span>
-    </button>
+    ${renderIconButtonHtml({
+      className: `card-favorite ${entry.isFavorite ? 'active' : ''}`,
+      ariaPressed: Boolean(entry.isFavorite),
+      ariaLabel: entry.isFavorite ? `Unpin ${entry.name} from favorites` : `Pin ${entry.name} to favorites`,
+      title: entry.isFavorite ? 'Unpin from favorites' : 'Pin to favorites',
+      iconHtml: entry.isFavorite ? '★' : '☆'
+    })}
     <div class="card-top">
       <div class="card-icon" title="Current icon">
         ${iconSrc
@@ -396,9 +401,9 @@ export function renderCard(
             <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
           </button>
           <div class="card-actions">
-            <button type="button" class="btn btn-ghost refresh-btn" aria-label="Refresh icon for ${safeName}" title="Check for updated icon"><span aria-hidden="true">🔄</span></button>
-            <button type="button" class="btn btn-ghost edit-btn" aria-label="Edit ${safeName}" title="Edit"><span aria-hidden="true">✏️</span></button>
-            <button type="button" class="btn btn-danger delete-btn" aria-label="Delete ${safeName}" title="Delete"><span aria-hidden="true">🗑️</span></button>
+            ${renderIconButtonHtml({ className: 'btn btn-ghost refresh-btn', ariaLabel: `Refresh icon for ${entry.name}`, title: 'Check for updated icon', iconHtml: '🔄' })}
+            ${renderIconButtonHtml({ className: 'btn btn-ghost edit-btn', ariaLabel: `Edit ${entry.name}`, title: 'Edit', iconHtml: '✏️' })}
+            ${renderIconButtonHtml({ className: 'btn btn-danger delete-btn', ariaLabel: `Delete ${entry.name}`, title: 'Delete', iconHtml: '🗑️' })}
           </div>
         </div>
       </div>
@@ -453,9 +458,13 @@ export function renderTableRow(
 
   row.innerHTML = `
     <div class="table-cell-fav" role="cell">
-      <button type="button" class="table-fav-btn ${entry.isFavorite ? 'active' : ''}" aria-pressed="${entry.isFavorite ? 'true' : 'false'}" aria-label="${entry.isFavorite ? `Unpin ${safeName} from favorites` : `Pin ${safeName} to favorites`}" title="${entry.isFavorite ? 'Unpin from favorites' : 'Pin to favorites'}">
-        <span aria-hidden="true">${entry.isFavorite ? '★' : '☆'}</span>
-      </button>
+      ${renderIconButtonHtml({
+        className: `table-fav-btn ${entry.isFavorite ? 'active' : ''}`,
+        ariaPressed: Boolean(entry.isFavorite),
+        ariaLabel: entry.isFavorite ? `Unpin ${entry.name} from favorites` : `Pin ${entry.name} to favorites`,
+        title: entry.isFavorite ? 'Unpin from favorites' : 'Pin to favorites',
+        iconHtml: entry.isFavorite ? '★' : '☆'
+      })}
     </div>
     <div class="table-cell-icon" role="cell">
       <div class="table-icon-frame" title="${safeName}">
@@ -499,12 +508,23 @@ export function renderTableRow(
     </div>
     <div class="table-cell-actions" role="cell">
       ${inUserCollection ? `
-        <button type="button" class="table-action-btn toggle-hidden-btn ${entry.hiddenFromMain ? 'is-hidden' : ''}" aria-pressed="${entry.hiddenFromMain ? 'true' : 'false'}" aria-label="${entry.hiddenFromMain ? `Show ${safeName} in Main view` : `Hide ${safeName} from Main view`}" title="${entry.hiddenFromMain ? 'Hidden from Main — click to show in Main' : 'Visible in Main — click to hide from Main'}"><span aria-hidden="true">${entry.hiddenFromMain ? '🙈' : '👁️'}</span></button>
-        <button type="button" class="table-action-btn remove-collection-btn" aria-label="Remove ${safeName} from ${escapeHtml(activeCollection?.name || 'collection')}" title="Remove from ${escapeHtml(activeCollection?.name || 'collection')}"><span aria-hidden="true">✕</span></button>
+        ${renderIconButtonHtml({
+          className: `table-action-btn toggle-hidden-btn ${entry.hiddenFromMain ? 'is-hidden' : ''}`,
+          ariaPressed: Boolean(entry.hiddenFromMain),
+          ariaLabel: entry.hiddenFromMain ? `Show ${entry.name} in Main view` : `Hide ${entry.name} from Main view`,
+          title: entry.hiddenFromMain ? 'Hidden from Main — click to show in Main' : 'Visible in Main — click to hide from Main',
+          iconHtml: entry.hiddenFromMain ? '🙈' : '👁️'
+        })}
+        ${renderIconButtonHtml({
+          className: 'table-action-btn remove-collection-btn',
+          ariaLabel: `Remove ${entry.name} from ${activeCollection?.name || 'collection'}`,
+          title: `Remove from ${activeCollection?.name || 'collection'}`,
+          iconHtml: '✕'
+        })}
       ` : ''}
-      <button type="button" class="table-action-btn refresh-btn" aria-label="Refresh icon for ${safeName}" title="Refresh icon"><span aria-hidden="true">🔄</span></button>
-      <button type="button" class="table-action-btn edit-btn" aria-label="Edit ${safeName}" title="Edit"><span aria-hidden="true">✏️</span></button>
-      <button type="button" class="table-action-btn delete-btn" aria-label="Delete ${safeName}" title="Delete"><span aria-hidden="true">🗑️</span></button>
+      ${renderIconButtonHtml({ className: 'table-action-btn refresh-btn', ariaLabel: `Refresh icon for ${entry.name}`, title: 'Refresh icon', iconHtml: '🔄' })}
+      ${renderIconButtonHtml({ className: 'table-action-btn edit-btn', ariaLabel: `Edit ${entry.name}`, title: 'Edit', iconHtml: '✏️' })}
+      ${renderIconButtonHtml({ className: 'table-action-btn delete-btn', ariaLabel: `Delete ${entry.name}`, title: 'Delete', iconHtml: '🗑️' })}
     </div>
   `;
 
@@ -548,15 +568,30 @@ export function renderIconCard(
     <div class="icon-card-header">
       <div class="icon-card-actions">
         ${inUserCollection ? `
-          <button type="button" class="icon-card-action-btn toggle-hidden-btn ${entry.hiddenFromMain ? 'is-hidden' : ''}" aria-pressed="${entry.hiddenFromMain ? 'true' : 'false'}" aria-label="${entry.hiddenFromMain ? `Show ${safeName} in Main view` : `Hide ${safeName} from Main view`}" title="${entry.hiddenFromMain ? 'Hidden from Main — click to show in Main' : 'Visible in Main — click to hide from Main'}"><span aria-hidden="true">${entry.hiddenFromMain ? '🙈' : '👁️'}</span></button>
-          <button type="button" class="icon-card-action-btn remove-collection-btn" aria-label="Remove ${safeName} from ${escapeHtml(activeCollection?.name || 'collection')}" title="Remove from ${escapeHtml(activeCollection?.name || 'collection')}"><span aria-hidden="true">✕</span></button>
+          ${renderIconButtonHtml({
+            className: `icon-card-action-btn toggle-hidden-btn ${entry.hiddenFromMain ? 'is-hidden' : ''}`,
+            ariaPressed: Boolean(entry.hiddenFromMain),
+            ariaLabel: entry.hiddenFromMain ? `Show ${entry.name} in Main view` : `Hide ${entry.name} from Main view`,
+            title: entry.hiddenFromMain ? 'Hidden from Main — click to show in Main' : 'Visible in Main — click to hide from Main',
+            iconHtml: entry.hiddenFromMain ? '🙈' : '👁️'
+          })}
+          ${renderIconButtonHtml({
+            className: 'icon-card-action-btn remove-collection-btn',
+            ariaLabel: `Remove ${entry.name} from ${activeCollection?.name || 'collection'}`,
+            title: `Remove from ${activeCollection?.name || 'collection'}`,
+            iconHtml: '✕'
+          })}
         ` : ''}
-        <button type="button" class="icon-card-action-btn edit-btn" aria-label="Edit ${safeName}" title="Edit"><span aria-hidden="true">✏️</span></button>
-        <button type="button" class="icon-card-action-btn delete-btn" aria-label="Delete ${safeName}" title="Delete"><span aria-hidden="true">🗑️</span></button>
+        ${renderIconButtonHtml({ className: 'icon-card-action-btn edit-btn', ariaLabel: `Edit ${entry.name}`, title: 'Edit', iconHtml: '✏️' })}
+        ${renderIconButtonHtml({ className: 'icon-card-action-btn delete-btn', ariaLabel: `Delete ${entry.name}`, title: 'Delete', iconHtml: '🗑️' })}
       </div>
-      <button type="button" class="icon-card-fav ${entry.isFavorite ? 'active' : ''}" aria-pressed="${entry.isFavorite ? 'true' : 'false'}" aria-label="${entry.isFavorite ? `Unpin ${safeName} from favorites` : `Pin ${safeName} to favorites`}" title="${entry.isFavorite ? 'Unpin from favorites' : 'Pin to favorites'}">
-        <span aria-hidden="true">${entry.isFavorite ? '★' : '☆'}</span>
-      </button>
+      ${renderIconButtonHtml({
+        className: `icon-card-fav ${entry.isFavorite ? 'active' : ''}`,
+        ariaPressed: Boolean(entry.isFavorite),
+        ariaLabel: entry.isFavorite ? `Unpin ${entry.name} from favorites` : `Pin ${entry.name} to favorites`,
+        title: entry.isFavorite ? 'Unpin from favorites' : 'Pin to favorites',
+        iconHtml: entry.isFavorite ? '★' : '☆'
+      })}
     </div>
     <div class="icon-card-frame">
       ${iconSrc
@@ -677,12 +712,18 @@ export function renderCardsOnly(): void {
   const hiddenSuffix = state.activeFolderId === 'all' && state.includeHiddenInSearch ? ' · incl. hidden' : '';
 
   if (statsText) {
+    let label = '';
     if (viewTotal === 0) {
-      statsText.textContent = `0 sites${hiddenSuffix}`;
+      label = `0 sites${hiddenSuffix}`;
     } else if (showing === viewTotal) {
-      statsText.textContent = `${viewTotal} site${viewTotal !== 1 ? 's' : ''}${hiddenSuffix}`;
+      label = `${viewTotal} site${viewTotal !== 1 ? 's' : ''}${hiddenSuffix}`;
     } else {
-      statsText.textContent = `Showing ${showing} of ${viewTotal} site${viewTotal !== 1 ? 's' : ''}${hiddenSuffix}`;
+      label = `Showing ${showing} of ${viewTotal} site${viewTotal !== 1 ? 's' : ''}${hiddenSuffix}`;
+    }
+    statsText.textContent = label;
+    const liveSearchInput = document.getElementById('searchInput') as HTMLInputElement | null;
+    if (liveSearchInput && liveSearchInput.value.trim()) {
+      announceDebounced('stats-count', label, 400);
     }
   }
 

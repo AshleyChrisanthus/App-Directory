@@ -4,6 +4,7 @@ import { getLatestStoredEntries, saveEntry, saveEntriesBatch } from '../../core/
 import { DomainCircuitBreaker, runWorkerQueue, fetchWithBackoff } from '../../core/queue';
 import { urlToDataUrl } from '../../utils/icon-converter';
 import { ensureProtocol, getDomain, escapeHtml, showToast } from '../../utils/dom';
+import { announceThrottled } from '../../utils/announcer';
 
 export function updatePendingIconsUI(): void {
   const count = state.pendingIcons.size;
@@ -284,6 +285,7 @@ export async function refreshAllIcons(onUpdate?: () => void): Promise<void> {
     if (refreshProgressLabel)
       refreshProgressLabel.textContent = 'Checking for updated icons in parallel across multiple sources...';
   }
+  announceThrottled('icon-refresh', `Checking icons for ${diskList.length} bookmarks`, 3000, true);
 
   let foundCount = 0;
   const concurrency = 4;
@@ -322,6 +324,7 @@ export async function refreshAllIcons(onUpdate?: () => void): Promise<void> {
       if (refreshProgressFill) refreshProgressFill.style.width = `${pct}%`;
       if (refreshProgressCount) refreshProgressCount.textContent = `${completed} / ${total} (${pct}%)`;
       if (refreshBtnLabel) refreshBtnLabel.textContent = `Checking (${pct}%)...`;
+      announceThrottled('icon-refresh', `Icon refresh ${pct}% complete (${completed} of ${total})`, 3000, completed === total);
     },
     circuitBreaker
   );

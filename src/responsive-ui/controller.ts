@@ -14,6 +14,7 @@ import {
   saveResponsiveUiConfig,
   searchLocations,
 } from './atmosphereService';
+import { renderIconButtonHtml } from '../utils/dom';
 import type { ResponsiveUiConfig, SavedLocation, TimeOfDay, WeatherCondition } from './types';
 
 function esc(value: string): string {
@@ -693,14 +694,23 @@ class ResponsiveUiController {
             <div class="rui-popover-actions">
               ${
                 this.config.locationMode === 'once'
-                  ? `<button type="button" id="ruiPopoverReloadLocBtn" class="rui-popover-icon-btn" title="Reload device location (One-Time GPS)" ${this.isDetectingLocation ? 'disabled' : ''}>
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
-                    </button>`
+                  ? renderIconButtonHtml({
+                      id: 'ruiPopoverReloadLocBtn',
+                      className: 'rui-popover-icon-btn',
+                      ariaLabel: 'Reload device location',
+                      title: 'Reload device location (One-Time GPS)',
+                      disabled: this.isDetectingLocation,
+                      iconHtml: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>'
+                    })
                   : ''
               }
-              <button type="button" id="ruiPopoverRefreshBtn" class="rui-popover-icon-btn" title="Refresh live weather">
-                ${this.isRefreshingWeather ? '↻…' : '↻'}
-              </button>
+              ${renderIconButtonHtml({
+                id: 'ruiPopoverRefreshBtn',
+                className: 'rui-popover-icon-btn',
+                ariaLabel: this.isRefreshingWeather ? 'Refreshing live weather' : 'Refresh live weather',
+                title: 'Refresh live weather',
+                iconHtml: this.isRefreshingWeather ? '↻…' : '↻'
+              })}
             </div>
           </div>
           <div class="rui-popover-hero">

@@ -9,6 +9,9 @@ import {
   sanitizeHttpUrl,
   getFaviconUrl
 } from '../../utils/dom';
+import { announceAssertive, announcePolite } from '../../utils/announcer';
+import { modalDialogController } from '../../utils/dialog';
+import { clearFormErrors } from '../../utils/formValidation';
 import { urlToDataUrl } from '../../utils/icon-converter';
 import { fetchWebsiteMetadata } from '../../utils/auto-fill';
 import { renderIconCandidates, getCandidateSources } from '../icons/picker';
@@ -61,6 +64,7 @@ export async function autoFillUrlMetadata(force: boolean = false, overwriteTitle
     urlAutofillStatus.className = 'url-autofill-status loading';
     urlAutofillStatus.textContent = '🪄 Detecting info…';
     urlAutofillStatus.style.display = 'inline-flex';
+    announcePolite('Detecting website metadata');
   }
 
   if (autoDetectBtn) autoDetectBtn.disabled = true;
@@ -99,7 +103,9 @@ export async function autoFillUrlMetadata(force: boolean = false, overwriteTitle
 
       if (urlAutofillStatus) {
         urlAutofillStatus.className = 'url-autofill-status success';
-        urlAutofillStatus.textContent = `✓ ${meta.title ? meta.title.slice(0, 24) + (meta.title.length > 24 ? '…' : '') : 'Detected'}`;
+        const statusMsg = `✓ ${meta.title ? meta.title.slice(0, 24) + (meta.title.length > 24 ? '…' : '') : 'Detected'}`;
+        urlAutofillStatus.textContent = statusMsg;
+        announcePolite(`Metadata detected: ${meta.title || 'complete'}`);
         setTimeout(() => {
           if (urlAutofillStatus.className.includes('success')) {
             urlAutofillStatus.style.display = 'none';
@@ -130,6 +136,7 @@ export async function suggestCategoriesWithAI(forceSearch: boolean = false): Pro
       categoryAiStatus.className = 'url-autofill-status error';
       categoryAiStatus.textContent = 'Enter URL first';
       categoryAiStatus.style.display = 'inline-flex';
+      announceAssertive('Enter a URL before requesting AI category suggestions.');
       setTimeout(() => { categoryAiStatus.style.display = 'none'; }, 3000);
     }
     return;
@@ -141,6 +148,7 @@ export async function suggestCategoriesWithAI(forceSearch: boolean = false): Pro
       categoryAiStatus.className = 'url-autofill-status error';
       categoryAiStatus.textContent = 'Set Gemini key in ⚙️ Settings';
       categoryAiStatus.style.display = 'inline-flex';
+      announceAssertive('Set your Gemini API key in Settings first.');
       setTimeout(() => { categoryAiStatus.style.display = 'none'; }, 4000);
     }
     return;
@@ -199,6 +207,7 @@ export async function suggestCategoriesWithAI(forceSearch: boolean = false): Pro
           : cleanModel ? ` [${cleanModel}]` : '';
         const newTagNotice = result.newTags && result.newTags.length > 0 ? ` (+${result.newTags.length} new)` : '';
         categoryAiStatus.textContent = `✓ ${result.recommendedTags.length} tags${methodTag}${fallbackNotice}${newTagNotice}`;
+        announcePolite(`Suggested ${result.recommendedTags.length} categories`);
         if (result.reasoning) {
           categoryAiStatus.title = `Reasoning: ${result.reasoning}`;
         }
@@ -224,6 +233,7 @@ export async function suggestCategoriesWithAI(forceSearch: boolean = false): Pro
         } else {
           categoryAiStatus.textContent = 'Classification failed';
         }
+        announceAssertive(categoryAiStatus.textContent);
         setTimeout(() => { categoryAiStatus.style.display = 'none'; }, 3500);
       }
     }
@@ -340,25 +350,32 @@ export function openModal(id: string | null = null, initialData?: InitialModalDa
   updateModalIconPreview();
 
   // Clear validation
-  if (entryForm) {
-    entryForm.querySelectorAll('.error').forEach(el => el.classList.remove('error'));
-  }
+  clearFormErrors(entryForm);
 
-  if (modalBackdrop) modalBackdrop.classList.add('active');
-  document.body.style.overflow = 'hidden';
-  setTimeout(() => {
-    if (entryUrl) {
-      entryUrl.focus();
-      if (entryUrl.select) entryUrl.select();
+  const modalEl = document.getElementById('modal');
+  if (modalBackdrop) {
+    modalBackdrop.classList.add('active');
+    if (modalEl) {
+      modalDialogController.open({
+        backdropEl: modalBackdrop,
+        dialogEl: modalEl,
+        initialFocus: () => {
+          if (entryUrl && typeof entryUrl.select === 'function') entryUrl.select();
+          return entryUrl || modalEl;
+        },
+        onRequestClose: closeModal
+      });
     }
-  }, 100);
+  }
 }
 
 export function closeModal(): void {
   hideCategorySuggestions();
   const modalBackdrop = document.getElementById('modalBackdrop');
-  if (modalBackdrop) modalBackdrop.classList.remove('active');
-  document.body.style.overflow = '';
+  if (modalBackdrop) {
+    modalBackdrop.classList.remove('active');
+    modalDialogController.close(modalBackdrop);
+  }
   state.editingId = null;
 }
 

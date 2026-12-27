@@ -16,19 +16,22 @@
   <link rel="stylesheet" href="style.min.css?v=3e0f377b">
 </head>
 <body>
+  <a class="skip-link" href="#mainContent">Skip to main content</a>
+  <div id="a11yLivePolite" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+  <div id="a11yLiveAssertive" class="sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
   <!-- Top Navigation Wrapper (Smart Reveal on Hover/Scroll) -->
   <div class="top-nav-wrapper" id="topNavWrapper">
     <!-- Header -->
     <header class="header">
       <div class="header-left">
-        <button id="sidebarToggleBtn" class="btn btn-icon sidebar-toggle-btn" title="Toggle Collections Sidebar">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        <button type="button" id="sidebarToggleBtn" class="btn btn-icon sidebar-toggle-btn" title="Toggle Collections Sidebar" aria-label="Toggle Collections Sidebar">
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
         </button>
         <div class="logo logo-wrapper" id="headerLogo" title="Reset to All Bookmarks">
           <div class="logo-icon-box">📁</div>
           <div class="logo-text-col">
             <div class="logo-title-row">
-              <span class="logo-title">App Directory</span>
+              <h1 class="logo-title">App Directory</h1>
               <span class="header-count-badge" id="headerCountBadge">0</span>
             </div>
             <span class="logo-subtitle">Curated Bookmark Vault</span>
@@ -37,66 +40,66 @@
       </div>
       <div class="header-right">
         <button id="refreshAllBtn" class="btn btn-ghost" title="Check for updated icons">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
           <span class="btn-label">Refresh Icons</span>
         </button>
         <button id="healthCheckBtn" class="btn btn-ghost" title="Check website health & broken links">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
           <span class="btn-label">Check Links</span>
         </button>
         <button id="acceptAllIconsBtn" class="btn btn-success" style="display: none;" title="Accept all proposed icon updates">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
           <span class="btn-label">Accept All (<span id="pendingIconsCount">0</span>)</span>
         </button>
         <button id="dismissAllIconsBtn" class="btn btn-ghost" style="display: none;" title="Dismiss all proposed icon updates">
           <span class="btn-label">Dismiss All</span>
         </button>
         <button id="importBtn" class="btn btn-ghost" title="Import bookmarks (.json or browser bookmarks.html)">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           <span class="btn-label">Import</span>
         </button>
         <!-- Split Export Button -->
         <div class="split-btn-group" id="exportSplitGroup">
           <button id="exportBtn" class="btn btn-ghost split-btn-main" title="Export backup directly to exports/ folder">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
             <span class="btn-label">Export</span>
           </button>
-          <button id="exportMenuBtn" class="btn btn-ghost split-btn-arrow" title="More export options (Save folder, Download, Copy JSON)">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+          <button type="button" id="exportMenuBtn" class="btn btn-ghost split-btn-arrow" title="More export options (Save folder, Download, Copy JSON)" aria-label="More export options" aria-expanded="false" aria-controls="exportMenu">
+            <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
           </button>
           <div class="split-dropdown-menu" id="exportMenu">
             <button type="button" class="split-dropdown-item" id="exportFolderBtn">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+              <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
               <span>Save to exports/ folder (Default)</span>
             </button>
             <button type="button" class="split-dropdown-item" id="exportChangeFolderBtn">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
               <span>Change exports folder…</span>
             </button>
             <button type="button" class="split-dropdown-item" id="exportQuickBtn">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               <span>Download file (.json)</span>
             </button>
             <button type="button" class="split-dropdown-item" id="exportClipboardBtn">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
               <span>Copy JSON to Clipboard</span>
             </button>
           </div>
         </div>
-        <button id="cloudSyncBtn" class="btn btn-icon cloud-sync-header-btn" title="Cloud Sync & Devices (E2EE)">
-          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/><path d="m9 13 2 2 4-4"/></svg>
+        <button type="button" id="cloudSyncBtn" class="btn btn-icon cloud-sync-header-btn" title="Cloud Sync & Devices (E2EE)" aria-label="Cloud Sync and Devices">
+          <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/><path d="m9 13 2 2 4-4"/></svg>
           <span class="sync-dot-indicator" id="syncDotIndicator"></span>
         </button>
-        <button id="themeCustomizerBtn" class="btn btn-icon" title="Customize theme & colors">
-          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
+        <button type="button" id="themeCustomizerBtn" class="btn btn-icon" title="Customize theme & colors" aria-label="Customize theme and colors">
+          <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
         </button>
-        <button id="settingsBtn" class="btn btn-icon" title="Settings (AI, Companion & Preferences)">
-          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <button type="button" id="settingsBtn" class="btn btn-icon" title="Settings (AI, Companion & Preferences)" aria-label="Settings">
+          <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         </button>
-        <button id="themeToggle" class="btn btn-icon" title="Cycle appearance mode (Light / Dark / Responsive UI)">
-          <svg class="icon-sun" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
-          <svg class="icon-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-          <svg class="icon-responsive" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="M20 12h2"/><path d="m19.07 4.93-1.41 1.41"/><path d="M15.947 12.65a4 4 0 0 0-5.925-4.128"/><path d="M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6Z"/></svg>
+        <button type="button" id="themeToggle" class="btn btn-icon" title="Cycle appearance mode (Light / Dark / Responsive UI)" aria-label="Cycle appearance mode">
+          <svg aria-hidden="true" class="icon-sun" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+          <svg aria-hidden="true" class="icon-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          <svg aria-hidden="true" class="icon-responsive" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="M20 12h2"/><path d="m19.07 4.93-1.41 1.41"/><path d="M15.947 12.65a4 4 0 0 0-5.925-4.128"/><path d="M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6Z"/></svg>
         </button>
         <!-- Mobile Overflow Menu for Desktop Tools (WCAG 2.2 SC 1.4.10 Reflow / F102) -->
         <div class="mobile-more-menu-wrap" id="mobileMoreMenuWrap">
@@ -145,9 +148,9 @@
     <div class="toolbar">
       <div class="toolbar-left">
         <div class="search-box">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          <input type="text" id="searchInput" placeholder="Search by name or URL…" autocomplete="off">
-          <button type="button" class="search-clear-btn" id="searchClearBtn" style="display: none;" title="Clear search">✕</button>
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input type="text" id="searchInput" placeholder="Search by name or URL…" aria-label="Search bookmarks by name or URL" autocomplete="off">
+          <button type="button" class="search-clear-btn" id="searchClearBtn" style="display: none;" title="Clear search" aria-label="Clear search"><span aria-hidden="true">✕</span></button>
           <button type="button" class="search-hidden-toggle" id="searchIncludeHiddenBtn" aria-pressed="false" title="Hidden collection webpages are excluded (click to include in search)">
             <span class="search-hidden-icon">🙈</span>
             <span class="search-hidden-label">Hidden</span>
@@ -159,13 +162,13 @@
         <!-- Multi-Category Filter Dropdown with Integrated Settings -->
         <div class="custom-dropdown cat-filter-dropdown" id="catFilterDropdown">
           <div class="cat-filter-btn-group" id="catFilterBtnGroup">
-            <button type="button" class="cat-filter-main-btn" id="catFilterBtn" title="Filter by categories">
+            <button type="button" class="cat-filter-main-btn" id="catFilterBtn" title="Filter by categories" aria-expanded="false" aria-controls="catFilterMenu">
               <span id="catFilterLabel">All Categories</span>
-              <svg class="dropdown-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+              <svg aria-hidden="true" class="dropdown-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
             </button>
             <div class="cat-filter-divider"></div>
-            <button type="button" class="cat-filter-settings-btn" id="manageCategoriesBtn" title="Manage & Colorize Categories">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <button type="button" class="cat-filter-settings-btn" id="manageCategoriesBtn" title="Manage & Colorize Categories" aria-label="Manage and colorize categories">
+              <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
             </button>
           </div>
           <div class="custom-dropdown-menu" id="catFilterMenu">
@@ -177,9 +180,9 @@
               </div>
             </div>
             <div class="dropdown-search-box">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-              <input type="text" id="catFilterSearchInput" placeholder="Filter categories…" autocomplete="off">
-              <button type="button" class="search-clear-btn" id="catFilterSearchClearBtn" style="display: none;" title="Clear search">✕</button>
+              <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input type="text" id="catFilterSearchInput" placeholder="Filter categories…" aria-label="Filter categories" autocomplete="off">
+              <button type="button" class="search-clear-btn" id="catFilterSearchClearBtn" style="display: none;" title="Clear search" aria-label="Clear category search"><span aria-hidden="true">✕</span></button>
             </div>
             <div class="dropdown-mode-row">
               <span class="dropdown-mode-label">Match:</span>
@@ -194,6 +197,7 @@
           </div>
         </div>
         <div class="toolbar-sub-row" id="toolbarSubRow">
+          <label for="sortSelect" class="sr-only">Sort bookmarks</label>
           <select id="sortSelect">
             <option value="dateAdded-desc">Newest First</option>
             <option value="dateAdded-asc">Oldest First</option>
@@ -208,26 +212,26 @@
           </button>
           <!-- Custom View Layout Switcher (Issue #16) -->
           <div class="view-mode-switcher" id="viewModeSwitcher" role="group" aria-label="View Layout">
-            <button type="button" class="view-mode-btn is-active" id="viewCardsBtn" data-view="cards" title="Cards View (Bento Grid)">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+            <button type="button" class="view-mode-btn is-active" id="viewCardsBtn" data-view="cards" title="Cards View (Bento Grid)" aria-label="Cards View" aria-pressed="true">
+              <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
             </button>
-            <button type="button" class="view-mode-btn" id="viewTableBtn" data-view="table" title="Compact Table View">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+            <button type="button" class="view-mode-btn" id="viewTableBtn" data-view="table" title="Compact Table View" aria-label="Compact Table View" aria-pressed="false">
+              <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
             </button>
-            <button type="button" class="view-mode-btn" id="viewIconsBtn" data-view="icons" title="Minimal Icon Grid (Speed Dial)">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="5" r="2.2"/><circle cx="12" cy="5" r="2.2"/><circle cx="19" cy="5" r="2.2"/><circle cx="5" cy="12" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="19" cy="12" r="2.2"/><circle cx="5" cy="19" r="2.2"/><circle cx="12" cy="19" r="2.2"/><circle cx="19" cy="19" r="2.2"/></svg>
+            <button type="button" class="view-mode-btn" id="viewIconsBtn" data-view="icons" title="Minimal Icon Grid (Speed Dial)" aria-label="Minimal Icon Grid View" aria-pressed="false">
+              <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="5" r="2.2"/><circle cx="12" cy="5" r="2.2"/><circle cx="19" cy="5" r="2.2"/><circle cx="5" cy="12" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="19" cy="12" r="2.2"/><circle cx="5" cy="19" r="2.2"/><circle cx="12" cy="19" r="2.2"/><circle cx="19" cy="19" r="2.2"/></svg>
             </button>
           </div>
           <!-- Insights Dashboard Toggle (Issue #19) -->
           <button type="button" id="insightsToggleBtn" class="btn btn-secondary toolbar-toggle-btn" title="Toggle Insights & Analytics Dashboard" aria-expanded="false">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
             <span class="toggle-text">Insights</span>
           </button>
         </div>
       </div>
       <div class="toolbar-right">
         <button id="addBtn" class="btn btn-primary">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
           Add Website
         </button>
       </div>
@@ -240,7 +244,7 @@
   <!-- App Layout (Sidebar + Main Content) -->
   <div class="app-layout" id="appLayout">
     <!-- Folders & Collections Sidebar -->
-    <aside class="folders-sidebar" id="foldersSidebar">
+    <aside class="folders-sidebar" id="foldersSidebar" aria-label="Collections">
       <div class="mobile-sidebar-header">
         <div class="mobile-sidebar-title-wrap">
           <span class="mobile-sidebar-icon">📁</span>
@@ -250,7 +254,7 @@
       </div>
       <div class="sidebar-section">
         <div class="sidebar-nav-list" id="sidebarQuickViews">
-          <button type="button" class="sidebar-nav-item active" data-folder-id="all">
+          <button type="button" class="sidebar-nav-item active" data-folder-id="all" aria-current="page">
             <span class="sidebar-item-icon">📁</span>
             <span class="sidebar-item-name">All Bookmarks</span>
             <span class="sidebar-item-count" id="countAll">0</span>
@@ -276,8 +280,8 @@
       <div class="sidebar-section">
         <div class="sidebar-header">
           <span class="sidebar-header-title">Collections</span>
-          <button type="button" class="sidebar-header-action" id="newFolderBtn" title="Create New Collection">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          <button type="button" class="sidebar-header-action" id="newFolderBtn" title="Create New Collection" aria-label="Create New Collection">
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
           </button>
         </div>
         <div class="sidebar-nav-list" id="sidebarFoldersList">
@@ -288,7 +292,7 @@
     <div class="mobile-sidebar-backdrop" id="mobileSidebarBackdrop"></div>
 
     <!-- Main Content Area -->
-    <div class="main-content-area">
+    <main class="main-content-area" id="mainContent" tabindex="-1">
       <!-- Active Folder Banner / Breadcrumbs -->
       <div class="active-folder-banner" id="activeFolderBanner" style="display: none;">
         <div class="folder-banner-left">
@@ -340,26 +344,26 @@
       </div>
 
       <!-- Card grid -->
-      <main class="grid" id="grid">
+      <div class="grid" id="grid">
         <!-- Cards rendered by JS -->
-      </main>
+      </div>
 
       <!-- Empty state -->
       <div class="empty-state" id="emptyState" style="display:none;">
-        <div class="empty-icon">🌐</div>
+        <div class="empty-icon" aria-hidden="true">🌐</div>
         <h2>No websites yet</h2>
         <p>Click <strong>Add Website</strong> to save your first site to the directory.</p>
       </div>
-    </div>
+    </main>
   </div>
 
   <!-- Modal backdrop -->
   <div class="modal-backdrop" id="modalBackdrop">
-    <div class="modal" id="modal">
+    <div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
       <div class="modal-header">
         <h2 id="modalTitle">Add Website</h2>
-        <button class="btn btn-icon modal-close" id="modalClose" title="Close">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        <button type="button" class="btn btn-icon modal-close" id="modalClose" title="Close" aria-label="Close Add Website dialog">
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
       <form id="entryForm" novalidate>
@@ -385,7 +389,7 @@
               <span class="icon-fallback">🌐</span>
             </div>
             <input type="text" id="entryIcon" placeholder="Paste image (Ctrl+V), URL, or leave blank">
-            <button type="button" class="btn btn-ghost btn-sm" id="uploadIconBtn" title="Upload image file from computer">📁</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="uploadIconBtn" title="Upload image file from computer" aria-label="Upload icon image"><span aria-hidden="true">📁</span></button>
             <input type="file" id="iconFileInput" accept="image/*" style="display:none;">
           </div>
           <!-- Multi-Source Icon Candidates Bar -->
@@ -400,7 +404,7 @@
         <!-- Full-Width Categories Section -->
         <div class="form-group">
           <div class="form-label-row">
-            <label>Categories <span class="optional">(type, pick, or press Enter to add)</span></label>
+            <label for="entryCategory">Categories <span class="optional">(type, pick, or press Enter to add)</span></label>
             <div class="category-ai-actions">
               <span class="url-autofill-status" id="categoryAiStatus" style="display: none;"></span>
               <button type="button" class="btn btn-ghost btn-xs ai-suggest-btn" id="aiSuggestCategoriesBtn" title="Suggest categories using Gemini AI">✨ AI Suggest</button>
@@ -412,7 +416,7 @@
             </div>
             <div class="tag-input-row">
               <input type="text" id="entryCategory" placeholder="e.g. Development (press Enter to add)" autocomplete="off">
-              <button type="button" class="btn btn-ghost btn-sm" id="addCategoryBtn" title="Add category">+</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="addCategoryBtn" title="Add category" aria-label="Add category"><span aria-hidden="true">+</span></button>
             </div>
             <!-- Modern Autocomplete Suggestions Popup -->
             <div class="category-suggestions-popup" id="categorySuggestionsPopup" style="display: none;">
@@ -457,11 +461,11 @@
 
   <!-- Folder Create / Edit Modal -->
   <div class="modal-backdrop" id="folderModalBackdrop">
-    <div class="modal modal-sm" id="folderModal">
+    <div class="modal modal-sm" id="folderModal" role="dialog" aria-modal="true" aria-labelledby="folderModalTitle">
       <div class="modal-header">
         <h2 id="folderModalTitle">New Collection</h2>
-        <button class="btn btn-icon modal-close" id="folderModalClose" title="Close">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        <button type="button" class="btn btn-icon modal-close" id="folderModalClose" title="Close" aria-label="Close Collection dialog">
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
       <form id="folderForm" novalidate>
@@ -488,14 +492,14 @@
               <div class="emoji-picker-header">
                 <div class="emoji-search-wrap">
                   <span class="emoji-search-icon">🔍</span>
-                  <input type="text" id="emojiSearchInput" class="emoji-search-input" placeholder="Search emojis (e.g. work, code, star, rocket)…" autocomplete="off">
-                  <button type="button" class="emoji-search-clear" id="emojiSearchClear" style="display: none;" title="Clear search">✕</button>
+                  <input type="text" id="emojiSearchInput" class="emoji-search-input" placeholder="Search emojis (e.g. work, code, star, rocket)…" aria-label="Search emojis" autocomplete="off">
+                  <button type="button" class="emoji-search-clear" id="emojiSearchClear" style="display: none;" title="Clear search" aria-label="Clear emoji search"><span aria-hidden="true">✕</span></button>
                 </div>
                 <div class="os-keyboard-hint" id="osKeyboardHint" title="Click to focus input for your system's native emoji keyboard">
                   <span class="os-hint-badge">💡 <kbd id="osShortcutKey">Win + .</kbd></span>
                 </div>
               </div>
-              <div class="emoji-category-tabs" id="emojiCategoryTabs">
+              <div class="emoji-category-tabs" id="emojiCategoryTabs" role="tablist" aria-label="Emoji categories">
                 <!-- Populated dynamically with category navigation tabs -->
               </div>
               <div class="emoji-grid-container" id="emojiGridContainer">
@@ -521,23 +525,23 @@
 
   <!-- Add Bookmarks to Folder Modal -->
   <div class="modal-backdrop" id="addBookmarksModalBackdrop">
-    <div class="modal modal-lg" id="addBookmarksModal">
+    <div class="modal modal-lg" id="addBookmarksModal" role="dialog" aria-modal="true" aria-labelledby="addBookmarksModalTitle">
       <div class="modal-header">
         <div class="modal-title-with-icon">
           <span id="addBookmarksModalIcon" style="font-size: 1.4rem;">📁</span>
           <h2 id="addBookmarksModalTitle">Add Bookmarks to Collection</h2>
         </div>
-        <button class="btn btn-icon modal-close" id="addBookmarksModalClose" title="Close">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        <button type="button" class="btn btn-icon modal-close" id="addBookmarksModalClose" title="Close" aria-label="Close Add Bookmarks dialog">
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
       <div class="add-bookmarks-body">
         <!-- Search & Filter Controls -->
         <div class="add-bm-controls-row">
           <div class="search-box add-bm-search-box">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-            <input type="text" id="addBmSearchInput" placeholder="Search bookmarks to add..." autocomplete="off">
-            <button type="button" class="search-clear-btn" id="addBmSearchClear" style="display:none;" title="Clear search">✕</button>
+            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="text" id="addBmSearchInput" placeholder="Search bookmarks to add..." aria-label="Search bookmarks to add" autocomplete="off">
+            <button type="button" class="search-clear-btn" id="addBmSearchClear" style="display:none;" title="Clear search" aria-label="Clear bookmark search"><span aria-hidden="true">✕</span></button>
           </div>
           <div class="add-bm-filter-pills" id="addBmFilterPills">
             <button type="button" class="pill-filter-btn active" data-source="all">All Available</button>
@@ -577,14 +581,14 @@
 
   <!-- Health & Broken Link Checker Modal -->
   <div class="modal-backdrop" id="healthModalBackdrop">
-    <div class="modal modal-lg" id="healthModal">
+    <div class="modal modal-lg" id="healthModal" role="dialog" aria-modal="true" aria-labelledby="healthModalTitle">
       <div class="modal-header">
         <div class="modal-title-with-icon">
           <span style="font-size: 1.3rem;">🩺</span>
-          <h2>Website Health & Broken Link Checker</h2>
+          <h2 id="healthModalTitle">Website Health &amp; Broken Link Checker</h2>
         </div>
-        <button class="btn btn-icon modal-close" id="healthModalClose" title="Close">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        <button type="button" class="btn btn-icon modal-close" id="healthModalClose" title="Close" aria-label="Close Health Checker dialog">
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
       <div class="health-modal-body">
@@ -622,9 +626,9 @@
         <!-- Filter & Search Controls -->
         <div class="health-controls-row">
           <div class="search-box health-search-box">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-            <input type="text" id="healthSearchInput" placeholder="Search checked websites…" autocomplete="off">
-            <button type="button" class="search-clear-btn" id="healthSearchClear" style="display:none;" title="Clear search">✕</button>
+            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="text" id="healthSearchInput" placeholder="Search checked websites…" aria-label="Search checked websites" autocomplete="off">
+            <button type="button" class="search-clear-btn" id="healthSearchClear" style="display:none;" title="Clear search" aria-label="Clear health search"><span aria-hidden="true">✕</span></button>
           </div>
           <div class="health-filter-pills" id="healthFilterPills">
             <button type="button" class="pill-filter-btn active" data-health="all">All Sites</button>
@@ -655,19 +659,19 @@
 
   <!-- Category management modal -->
   <div class="modal-backdrop" id="catModalBackdrop">
-    <div class="modal" id="catModal">
+    <div class="modal" id="catModal" role="dialog" aria-modal="true" aria-labelledby="catModalTitle">
       <div class="modal-header">
-        <h2>Manage Categories</h2>
-        <button class="btn btn-icon modal-close" id="catModalClose" title="Close">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        <h2 id="catModalTitle">Manage Categories</h2>
+        <button type="button" class="btn btn-icon modal-close" id="catModalClose" title="Close" aria-label="Close Manage Categories dialog">
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
       <div class="cat-modal-body">
         <p class="cat-modal-hint">Rename or delete categories. Changes apply to all websites using that category.</p>
         <div class="cat-modal-search-box">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          <input type="text" id="catModalSearchInput" placeholder="Search categories to rename or delete…" autocomplete="off">
-          <button type="button" class="search-clear-btn" id="catModalSearchClearBtn" style="display: none;" title="Clear search">✕</button>
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input type="text" id="catModalSearchInput" placeholder="Search categories to rename or delete…" aria-label="Search categories to rename or delete" autocomplete="off">
+          <button type="button" class="search-clear-btn" id="catModalSearchClearBtn" style="display: none;" title="Clear search" aria-label="Clear category modal search"><span aria-hidden="true">✕</span></button>
         </div>
         <div id="catList" class="cat-list">
           <!-- Category rows rendered by JS -->
@@ -679,14 +683,14 @@
 
   <!-- Theme & Color Customizer Modal -->
   <div class="modal-backdrop" id="themeModalBackdrop">
-    <div class="modal modal-lg" id="themeModal">
+    <div class="modal modal-lg" id="themeModal" role="dialog" aria-modal="true" aria-labelledby="themeModalTitle">
       <div class="modal-header">
         <div class="modal-title-with-icon">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
-          <h2>Customize Theme & Colors</h2>
+          <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
+          <h2 id="themeModalTitle">Customize Theme &amp; Colors</h2>
         </div>
-        <button class="btn btn-icon modal-close" id="themeModalClose" title="Close">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        <button type="button" class="btn btn-icon modal-close" id="themeModalClose" title="Close" aria-label="Close Theme Customizer dialog">
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
 
@@ -698,16 +702,16 @@
       </div>
 
       <!-- Tabs Navigation -->
-      <div class="theme-tabs-nav">
-        <button type="button" class="theme-tab-btn active" data-tab="palettesTab">🎨 Presets</button>
-        <button type="button" class="theme-tab-btn" data-tab="granularTab">🎛️ UI Colors</button>
-        <button type="button" class="theme-tab-btn" data-tab="tagColorsTab">🏷️ Tag Colors</button>
-        <button type="button" class="theme-tab-btn" data-tab="exportThemeTab">💾 Import / Export</button>
+      <div class="theme-tabs-nav" id="themeTabsNav" role="tablist" aria-label="Theme customization sections">
+        <button type="button" class="theme-tab-btn active" id="themeTabPalettes" role="tab" aria-selected="true" aria-controls="palettesTab" tabindex="0" data-tab="palettesTab"><span aria-hidden="true">🎨</span> Presets</button>
+        <button type="button" class="theme-tab-btn" id="themeTabGranular" role="tab" aria-selected="false" aria-controls="granularTab" tabindex="-1" data-tab="granularTab"><span aria-hidden="true">🎛️</span> UI Colors</button>
+        <button type="button" class="theme-tab-btn" id="themeTabTagColors" role="tab" aria-selected="false" aria-controls="tagColorsTab" tabindex="-1" data-tab="tagColorsTab"><span aria-hidden="true">🏷️</span> Tag Colors</button>
+        <button type="button" class="theme-tab-btn" id="themeTabExport" role="tab" aria-selected="false" aria-controls="exportThemeTab" tabindex="-1" data-tab="exportThemeTab"><span aria-hidden="true">💾</span> Import / Export</button>
       </div>
 
       <div class="theme-modal-body">
         <!-- Tab 1: Presets & Palettes -->
-        <div class="theme-tab-pane active" id="palettesTab">
+        <div class="theme-tab-pane active" id="palettesTab" role="tabpanel" aria-labelledby="themeTabPalettes">
           <div id="ruiSettingsContainer" style="display: none;"></div>
           <p class="theme-hint">Choose a handcrafted theme preset or fine-tune individual colors in the tabs above.</p>
           <div class="preset-palettes-grid" id="presetPalettesGrid">
@@ -716,26 +720,26 @@
         </div>
 
         <!-- Tab 2: Fine UI Colors -->
-        <div class="theme-tab-pane" id="granularTab">
+        <div class="theme-tab-pane" id="granularTab" role="tabpanel" aria-labelledby="themeTabGranular">
           <p class="theme-hint">Fine-tune every visual component with real-time live preview.</p>
           
           <div class="color-picker-sections">
             <!-- Accent & Brand -->
             <div class="color-section-group">
-              <h4 class="color-section-title">Brand & Accent</h4>
+              <h3 class="color-section-title">Brand &amp; Accent</h3>
               <div class="color-picker-grid">
                 <div class="color-picker-item">
                   <label for="colorAccent">Primary Accent</label>
                   <div class="color-input-wrapper">
                     <input type="color" id="colorAccent" data-var="--accent">
-                    <input type="text" class="color-hex-input" id="hexAccent" placeholder="#0a84ff">
+                    <input type="text" class="color-hex-input" id="hexAccent" placeholder="#0a84ff" aria-label="Primary Accent hex color">
                   </div>
                 </div>
                 <div class="color-picker-item">
                   <label for="colorAccentHover">Accent Hover</label>
                   <div class="color-input-wrapper">
                     <input type="color" id="colorAccentHover" data-var="--accent-hover">
-                    <input type="text" class="color-hex-input" id="hexAccentHover" placeholder="#409cff">
+                    <input type="text" class="color-hex-input" id="hexAccentHover" placeholder="#409cff" aria-label="Accent Hover hex color">
                   </div>
                 </div>
               </div>
@@ -743,34 +747,34 @@
 
             <!-- Backgrounds & Surfaces -->
             <div class="color-section-group">
-              <h4 class="color-section-title">Backgrounds & Surfaces</h4>
+              <h3 class="color-section-title">Backgrounds &amp; Surfaces</h3>
               <div class="color-picker-grid">
                 <div class="color-picker-item">
                   <label for="colorBgPrimary">Page Background</label>
                   <div class="color-input-wrapper">
                     <input type="color" id="colorBgPrimary" data-var="--bg-primary">
-                    <input type="text" class="color-hex-input" id="hexBgPrimary" placeholder="#0d0d0f">
+                    <input type="text" class="color-hex-input" id="hexBgPrimary" placeholder="#0d0d0f" aria-label="Page Background hex color">
                   </div>
                 </div>
                 <div class="color-picker-item">
                   <label for="colorCardBg">Card / Surface</label>
                   <div class="color-input-wrapper">
                     <input type="color" id="colorCardBg" data-var="--card-bg">
-                    <input type="text" class="color-hex-input" id="hexCardBg" placeholder="#1c1c1e">
+                    <input type="text" class="color-hex-input" id="hexCardBg" placeholder="#1c1c1e" aria-label="Card Surface hex color">
                   </div>
                 </div>
                 <div class="color-picker-item">
                   <label for="colorBgSecondary">Nav / Header Bar</label>
                   <div class="color-input-wrapper">
                     <input type="color" id="colorBgSecondary" data-var="--bg-secondary">
-                    <input type="text" class="color-hex-input" id="hexBgSecondary" placeholder="#1c1c1e">
+                    <input type="text" class="color-hex-input" id="hexBgSecondary" placeholder="#1c1c1e" aria-label="Navigation Bar Background hex color">
                   </div>
                 </div>
                 <div class="color-picker-item">
                   <label for="colorBgHover">Hover Highlight</label>
                   <div class="color-input-wrapper">
                     <input type="color" id="colorBgHover" data-var="--bg-hover">
-                    <input type="text" class="color-hex-input" id="hexBgHover" placeholder="#3a3a3c">
+                    <input type="text" class="color-hex-input" id="hexBgHover" placeholder="#3a3a3c" aria-label="Hover Highlight hex color">
                   </div>
                 </div>
               </div>
@@ -778,27 +782,27 @@
 
             <!-- Text & Borders -->
             <div class="color-section-group">
-              <h4 class="color-section-title">Text & Borders</h4>
+              <h3 class="color-section-title">Text &amp; Borders</h3>
               <div class="color-picker-grid">
                 <div class="color-picker-item">
                   <label for="colorTextPrimary">Primary Text</label>
                   <div class="color-input-wrapper">
                     <input type="color" id="colorTextPrimary" data-var="--text-primary">
-                    <input type="text" class="color-hex-input" id="hexTextPrimary" placeholder="#f5f5f7">
+                    <input type="text" class="color-hex-input" id="hexTextPrimary" placeholder="#f5f5f7" aria-label="Primary Text hex color">
                   </div>
                 </div>
                 <div class="color-picker-item">
                   <label for="colorTextSecondary">Secondary Text</label>
                   <div class="color-input-wrapper">
                     <input type="color" id="colorTextSecondary" data-var="--text-secondary">
-                    <input type="text" class="color-hex-input" id="hexTextSecondary" placeholder="#a1a1a6">
+                    <input type="text" class="color-hex-input" id="hexTextSecondary" placeholder="#a1a1a6" aria-label="Secondary Text hex color">
                   </div>
                 </div>
                 <div class="color-picker-item">
                   <label for="colorBorder">Borders & Outlines</label>
                   <div class="color-input-wrapper">
                     <input type="color" id="colorBorder" data-var="--border-light">
-                    <input type="text" class="color-hex-input" id="hexBorder" placeholder="#2c2c2e">
+                    <input type="text" class="color-hex-input" id="hexBorder" placeholder="#2c2c2e" aria-label="Borders and Outlines hex color">
                   </div>
                 </div>
               </div>
@@ -806,20 +810,20 @@
 
             <!-- Global Tags -->
             <div class="color-section-group">
-              <h4 class="color-section-title">Default Tag Badges</h4>
+              <h3 class="color-section-title">Default Tag Badges</h3>
               <div class="color-picker-grid">
                 <div class="color-picker-item">
                   <label for="colorTagText">Tag Text Color</label>
                   <div class="color-input-wrapper">
                     <input type="color" id="colorTagText" data-var="--tag-text">
-                    <input type="text" class="color-hex-input" id="hexTagText" placeholder="#0a84ff">
+                    <input type="text" class="color-hex-input" id="hexTagText" placeholder="#0a84ff" aria-label="Tag Text hex color">
                   </div>
                 </div>
                 <div class="color-picker-item">
                   <label for="colorTagBg">Tag Background</label>
                   <div class="color-input-wrapper">
                     <input type="color" id="colorTagBg" data-var="--tag-bg">
-                    <input type="text" class="color-hex-input" id="hexTagBg" placeholder="#1c2c3e">
+                    <input type="text" class="color-hex-input" id="hexTagBg" placeholder="#1c2c3e" aria-label="Tag Background hex color">
                   </div>
                 </div>
               </div>
@@ -828,7 +832,7 @@
         </div>
 
         <!-- Tab 3: Per-Category Tag Colors -->
-        <div class="theme-tab-pane" id="tagColorsTab">
+        <div class="theme-tab-pane" id="tagColorsTab" role="tabpanel" aria-labelledby="themeTabTagColors">
           <div class="cat-colors-header">
             <p class="theme-hint">Assign custom colors to individual categories for instant visual differentiation.</p>
             <div class="cat-colors-actions">
@@ -846,18 +850,18 @@
         </div>
 
         <!-- Tab 4: Import / Export / Reset -->
-        <div class="theme-tab-pane" id="exportThemeTab">
+        <div class="theme-tab-pane" id="exportThemeTab" role="tabpanel" aria-labelledby="themeTabExport">
           <p class="theme-hint">Export your custom theme configuration or import a theme from another device.</p>
           <div class="theme-io-section">
             <div class="theme-io-card">
-              <h4>Export Current Theme</h4>
+              <h3>Export Current Theme</h3>
               <p>Copy your complete theme configuration JSON to your clipboard.</p>
               <button type="button" class="btn btn-primary" id="copyThemeJsonBtn">📋 Copy Theme JSON</button>
             </div>
             <div class="theme-io-card">
-              <h4>Import Custom Theme</h4>
+              <h3>Import Custom Theme</h3>
               <p>Paste a theme JSON configuration below to apply it.</p>
-              <textarea id="importThemeJsonInput" rows="4" placeholder='{"theme": "dark", "colors": {"--accent": "#0a84ff", ...}}'></textarea>
+              <textarea id="importThemeJsonInput" rows="4" aria-label="Custom theme JSON configuration" placeholder='{"theme": "dark", "colors": {"--accent": "#0a84ff", ...}}'></textarea>
               <button type="button" class="btn btn-ghost" id="applyThemeJsonBtn">Apply Theme JSON</button>
             </div>
           </div>
@@ -881,7 +885,7 @@
       <span class="floating-review-text"><strong id="floatingReviewCount">0</strong> new icon update<span id="floatingReviewPlural">s</span> available</span>
       <div class="floating-review-actions">
         <button type="button" class="btn btn-success btn-sm" id="floatingAcceptAllBtn">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
           Accept All
         </button>
         <button type="button" class="btn btn-ghost btn-sm" id="floatingDismissAllBtn">Dismiss All</button>
@@ -891,20 +895,20 @@
 
   <!-- Spotlight Command Palette Modal -->
   <div class="command-palette-backdrop" id="commandPaletteBackdrop" style="display: none;">
-    <div class="command-palette-modal" id="commandPaletteModal">
+    <div class="command-palette-modal" id="commandPaletteModal" role="dialog" aria-modal="true" aria-label="Command palette">
       <div class="command-palette-header">
-        <svg class="command-palette-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <svg aria-hidden="true" class="command-palette-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
         </svg>
-        <input type="text" id="commandPaletteInput" class="command-palette-input" placeholder="Type a command or search bookmarks…" autocomplete="off" spellcheck="false">
-        <button type="button" class="command-palette-clear-btn" id="commandPaletteClearBtn" style="display: none;" title="Clear input">✕</button>
+        <input type="text" id="commandPaletteInput" class="command-palette-input" placeholder="Type a command or search bookmarks…" aria-label="Search commands and bookmarks" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="commandPaletteResults" autocomplete="off" spellcheck="false">
+        <button type="button" class="command-palette-clear-btn" id="commandPaletteClearBtn" style="display: none;" title="Clear input" aria-label="Clear command palette input"><span aria-hidden="true">✕</span></button>
         <button type="button" class="command-palette-hidden-toggle" id="commandPaletteHiddenToggle" aria-pressed="false" title="Hidden webpages excluded from search (click to include)">
           <span class="palette-hidden-icon">🙈</span>
           <span>Hidden</span>
         </button>
-        <kbd class="command-palette-esc-badge" id="commandPaletteEscBadge" title="Close (ESC)">ESC</kbd>
+        <button type="button" class="command-palette-esc-badge" id="commandPaletteEscBadge" title="Close (ESC)" aria-label="Close command palette">ESC</button>
       </div>
-      <div class="command-palette-body" id="commandPaletteResults">
+      <div class="command-palette-body" id="commandPaletteResults" role="listbox" aria-label="Command palette results" tabindex="0">
         <!-- Rendered dynamically by JS -->
       </div>
       <div class="command-palette-footer">
@@ -922,16 +926,16 @@
 
   <!-- Cloud Sync & Devices (E2EE) Modal -->
   <div class="modal-backdrop" id="syncModalBackdrop">
-    <div class="modal sync-modal-dialog">
+    <div class="modal sync-modal-dialog" id="syncModal" role="dialog" aria-modal="true" aria-labelledby="syncModalTitle">
       <div class="modal-header">
         <div class="modal-title-with-icon">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>
             <path d="m9 13 2 2 4-4"/>
           </svg>
-          <h2>Cloud Sync (E2EE)</h2>
+          <h2 id="syncModalTitle">Cloud Sync (E2EE)</h2>
         </div>
-        <button type="button" class="btn btn-icon modal-close" id="syncModalCloseBtn" title="Close">✕</button>
+        <button type="button" class="btn btn-icon modal-close" id="syncModalCloseBtn" title="Close" aria-label="Close Cloud Sync dialog"><span aria-hidden="true">✕</span></button>
       </div>
       <div class="modal-body sync-modal-body" id="syncModalBody">
       </div>
@@ -940,28 +944,28 @@
 
   <!-- Global Settings Modal -->
   <div class="modal-backdrop" id="settingsModalBackdrop">
-    <div class="modal settings-modal-dialog" id="settingsModal">
+    <div class="modal settings-modal-dialog" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
       <div class="modal-header">
         <div class="modal-title-with-icon">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="3"/>
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
           </svg>
-          <h2>Settings</h2>
+          <h2 id="settingsModalTitle">Settings</h2>
         </div>
-        <button type="button" class="btn btn-icon modal-close" id="settingsModalCloseBtn" title="Close">✕</button>
+        <button type="button" class="btn btn-icon modal-close" id="settingsModalCloseBtn" title="Close" aria-label="Close Settings dialog"><span aria-hidden="true">✕</span></button>
       </div>
 
       <!-- Settings Tabs Navigation -->
-      <div class="settings-tabs-nav" id="settingsTabsNav">
-        <button type="button" class="settings-tab-btn active" data-tab="ai">🤖 AI &amp; Companion</button>
-        <button type="button" class="settings-tab-btn" data-tab="general">⚙️ General</button>
-        <button type="button" class="settings-tab-btn" data-tab="about">ℹ️ About</button>
+      <div class="settings-tabs-nav" id="settingsTabsNav" role="tablist" aria-label="Settings sections">
+        <button type="button" class="settings-tab-btn active" id="settingsTabAi" role="tab" aria-selected="true" aria-controls="settingsTabPane_ai" tabindex="0" data-tab="ai"><span aria-hidden="true">🤖</span> AI &amp; Companion</button>
+        <button type="button" class="settings-tab-btn" id="settingsTabGeneral" role="tab" aria-selected="false" aria-controls="settingsTabPane_general" tabindex="-1" data-tab="general"><span aria-hidden="true">⚙️</span> General</button>
+        <button type="button" class="settings-tab-btn" id="settingsTabAbout" role="tab" aria-selected="false" aria-controls="settingsTabPane_about" tabindex="-1" data-tab="about"><span aria-hidden="true">ℹ️</span> About</button>
       </div>
 
       <div class="modal-body settings-modal-body">
         <!-- Tab 1: AI & Companion Settings -->
-        <div class="settings-tab-pane active" id="settingsTabPane_ai">
+        <div class="settings-tab-pane active" id="settingsTabPane_ai" role="tabpanel" aria-labelledby="settingsTabAi">
           <div class="settings-section-card">
             <div class="settings-section-header">
               <span class="settings-icon-badge">✨</span>
@@ -975,7 +979,7 @@
               <label for="settingsGeminiKey">Gemini API Key</label>
               <div class="settings-password-row">
                 <input type="password" id="settingsGeminiKey" class="form-input" placeholder="AIzaSy…" autocomplete="off" spellcheck="false">
-                <button type="button" class="btn btn-ghost btn-sm settings-toggle-btn" id="settingsGeminiKeyToggle" title="Toggle key visibility">👁️</button>
+                <button type="button" class="btn btn-ghost btn-sm settings-toggle-btn" id="settingsGeminiKeyToggle" title="Toggle Gemini API key visibility" aria-label="Show Gemini API key" aria-pressed="false" aria-controls="settingsGeminiKey"><span aria-hidden="true">👁️</span></button>
               </div>
               <p class="settings-input-subtext">Free API key available at <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>. Keys are stored locally on your device.</p>
             </div>
@@ -998,7 +1002,7 @@
             <div class="settings-fallback-section" id="settingsFallbackChainContainer">
               <div class="settings-fallback-header">
                 <div>
-                  <label class="settings-fallback-title">Cascading Fallback Chain</label>
+                  <span class="settings-fallback-title">Cascading Fallback Chain</span>
                   <p class="settings-input-subtext" style="margin-top: 2px;">If your primary model hits a rate limit (HTTP 429) or is overloaded (HTTP 503), requests automatically cascade down this list in order.</p>
                 </div>
                 <button type="button" class="btn btn-secondary btn-xs" id="settingsAddFallbackBtn">+ Add Fallback</button>
@@ -1010,7 +1014,7 @@
               <label for="settingsBraveKey">Brave Search API Key <span class="optional">(Optional Grounding Fallback)</span></label>
               <div class="settings-password-row">
                 <input type="password" id="settingsBraveKey" class="form-input" placeholder="BSA…" autocomplete="off" spellcheck="false">
-                <button type="button" class="btn btn-ghost btn-sm settings-toggle-btn" id="settingsBraveKeyToggle" title="Toggle key visibility">👁️</button>
+                <button type="button" class="btn btn-ghost btn-sm settings-toggle-btn" id="settingsBraveKeyToggle" title="Toggle Brave Search API key visibility" aria-label="Show Brave Search API key" aria-pressed="false" aria-controls="settingsBraveKey"><span aria-hidden="true">👁️</span></button>
               </div>
               <p class="settings-input-subtext">Optional. Free tier gives 2,000 queries/month at <a href="https://brave.com/search/api/" target="_blank" rel="noopener noreferrer">api.search.brave.com</a>. Used to ground websites with minimal on-page text.</p>
             </div>
@@ -1043,7 +1047,7 @@
         </div>
 
         <!-- Tab 2: General Preferences -->
-        <div class="settings-tab-pane" id="settingsTabPane_general">
+        <div class="settings-tab-pane" id="settingsTabPane_general" role="tabpanel" aria-labelledby="settingsTabGeneral">
           <div class="settings-section-card">
             <div class="settings-section-header">
               <span class="settings-icon-badge">⚙️</span>
@@ -1077,7 +1081,7 @@
         </div>
 
         <!-- Tab 3: About -->
-        <div class="settings-tab-pane" id="settingsTabPane_about">
+        <div class="settings-tab-pane" id="settingsTabPane_about" role="tabpanel" aria-labelledby="settingsTabAbout">
           <div class="settings-section-card">
             <div class="settings-section-header">
               <span class="settings-icon-badge">📂</span>
@@ -1108,14 +1112,14 @@
 
   <!-- Mobile Floating Action Button (FAB - Google Stitch Design) -->
   <button class="mobile-fab" id="mobileAddFab" title="Add Website" aria-label="Add Website">
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
     <span>Add Website</span>
   </button>
 
   <!-- Mobile Fixed Bottom Navigation Bar (Google Stitch Design) -->
   <nav class="mobile-bottom-nav" id="mobileBottomNav" aria-label="Mobile Navigation">
     <button type="button" class="mobile-nav-tab is-active" data-tab="directory" id="navTabDirectory" title="Directory Vault">
-      <svg class="mobile-nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <svg aria-hidden="true" class="mobile-nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1-2.5-2.5Z"/>
         <path d="M6 6h10"/>
         <path d="M6 10h10"/>
@@ -1123,19 +1127,19 @@
       <span class="mobile-nav-label">Directory</span>
     </button>
     <button type="button" class="mobile-nav-tab" data-tab="folders" id="navTabFolders" title="Collections">
-      <svg class="mobile-nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <svg aria-hidden="true" class="mobile-nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
       </svg>
       <span class="mobile-nav-label">Collections</span>
     </button>
     <button type="button" class="mobile-nav-tab" data-tab="favorites" id="navTabFavorites" title="Starred Favorites">
-      <svg class="mobile-nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <svg aria-hidden="true" class="mobile-nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
       </svg>
       <span class="mobile-nav-label">Favorites</span>
     </button>
     <button type="button" class="mobile-nav-tab" data-tab="insights" id="navTabInsights" title="Usage Analytics & Insights">
-      <svg class="mobile-nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <svg aria-hidden="true" class="mobile-nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <line x1="18" y1="20" x2="18" y2="10"/>
         <line x1="12" y1="20" x2="12" y2="4"/>
         <line x1="6" y1="20" x2="6" y2="14"/>
@@ -1143,7 +1147,7 @@
       <span class="mobile-nav-label">Insights</span>
     </button>
     <button type="button" class="mobile-nav-tab" data-tab="settings" id="navTabSettings" title="App Settings">
-      <svg class="mobile-nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <svg aria-hidden="true" class="mobile-nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <circle cx="12" cy="12" r="3"/>
         <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
       </svg>

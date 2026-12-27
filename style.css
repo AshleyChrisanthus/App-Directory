@@ -341,7 +341,29 @@ textarea,
   gap: 8px;
 }
 
+.skip-link {
+  position: fixed;
+  top: -100px;
+  left: 16px;
+  z-index: 3000;
+  padding: 10px 16px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: var(--shadow-lg);
+  transition: top 0.15s ease;
+}
+
+.skip-link:focus,
+.skip-link:focus-visible {
+  top: 12px;
+}
+
 .logo-title {
+  margin: 0;
   font-size: 1.35rem;
   font-weight: 700;
   letter-spacing: -0.02em;
@@ -3509,8 +3531,43 @@ select:focus:not(:focus-visible) {
 }
 
 .form-group input.error,
-.form-group textarea.error {
+.form-group textarea.error,
+.form-group select.error,
+.sync-input.error {
   border-color: var(--danger);
+}
+
+.form-error-text {
+  display: none;
+  margin-top: 4px;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--danger);
+  line-height: 1.35;
+}
+
+/* Native button resets for converted clickable card/chip widgets */
+button.speed-dial-card,
+button.recent-item,
+button.category-dist-segment,
+button.category-chip-item,
+button.icon-candidate-card,
+button.palette-card,
+button.command-palette-esc-badge {
+  appearance: none;
+  -webkit-appearance: none;
+  font-family: inherit;
+  color: inherit;
+  text-align: left;
+}
+
+button.category-dist-segment {
+  border: none;
+  padding: 0;
+}
+
+button.command-palette-esc-badge {
+  cursor: pointer;
 }
 
 /* ========================================
@@ -3969,7 +4026,7 @@ select:focus:not(:focus-visible) {
   gap: 10px;
 }
 
-.theme-io-card h4 {
+.theme-io-card h3 {
   font-size: 0.95rem;
   font-weight: 700;
   color: var(--text-primary);

@@ -6,7 +6,10 @@ import {
   migrateDeprecatedFallbackModels
 } from '../../extension/decisions';
 import { fetchAvailableModels } from './discovery';
-import { showToast } from '../../utils/dom';
+import { createIconButton, showToast } from '../../utils/dom';
+import { announceAssertive, announcePolite } from '../../utils/announcer';
+import { modalDialogController } from '../../utils/dialog';
+import { initTabList, syncTabListState } from '../../utils/ariaWidgets';
 import { postSameWindowMessage } from '../../extension/pageUtils';
 
 const SETTINGS_STORAGE_KEY = 'appDirectory_global_settings';
@@ -235,13 +238,13 @@ export async function testGeminiConnection(
 export function openSettingsModal(defaultTab: string = 'ai'): void {
   const backdrop = document.getElementById('settingsModalBackdrop');
   if (!backdrop) return;
+  const dialogEl = document.getElementById('settingsModal') || backdrop;
 
   populateSettingsForm();
   switchSettingsTab(defaultTab);
 
   backdrop.classList.add('active');
   backdrop.style.display = 'flex';
-  document.body.style.overflow = 'hidden';
 
   // Clear any previous test status
   const testStatus = document.getElementById('settingsTestAiStatus');
@@ -249,6 +252,13 @@ export function openSettingsModal(defaultTab: string = 'ai'): void {
     testStatus.style.display = 'none';
     testStatus.textContent = '';
   }
+
+  modalDialogController.open({
+    backdropEl: backdrop,
+    dialogEl,
+    initialFocus: () => document.getElementById('settingsGeminiKey') || dialogEl,
+    onRequestClose: closeSettingsModal
+  });
 }
 
 export function closeSettingsModal(): void {
@@ -256,7 +266,7 @@ export function closeSettingsModal(): void {
   if (!backdrop) return;
   backdrop.classList.remove('active');
   backdrop.style.display = '';
-  document.body.style.overflow = '';
+  modalDialogController.close(backdrop);
 }
 
 export function switchSettingsTab(tabName: string): void {
@@ -273,6 +283,15 @@ export function switchSettingsTab(tabName: string): void {
   panes.forEach(pane => {
     const id = pane.id;
     pane.classList.toggle('active', id === `settingsTabPane_${tabName}` || id === `${tabName}Tab`);
+  });
+
+  syncTabListState({
+    tablistEl: tabsNav,
+    tabSelector: '.settings-tab-btn',
+    getPanelForTab: tab => {
+      const target = tab.getAttribute('data-tab');
+      return target ? document.getElementById(`settingsTabPane_${target}`) : null;
+    }
   });
 }
 
@@ -366,6 +385,7 @@ function renderFallbackChainList(): void {
 
     const select = document.createElement('select');
     select.className = 'form-select settings-fallback-item-select';
+    select.setAttribute('aria-label', `Fallback model ${idx + 1}`);
     renderModelSelectOptions(select, fbModel);
 
     select.addEventListener('change', () => {
@@ -373,11 +393,12 @@ function renderFallbackChainList(): void {
       currentSettings.geminiFallbackModels = [...fallbackList];
     });
 
-    const removeBtn = document.createElement('button');
-    removeBtn.type = 'button';
-    removeBtn.className = 'btn btn-ghost btn-xs remove-fallback-btn';
-    removeBtn.title = 'Remove this fallback model';
-    removeBtn.innerHTML = '✕';
+    const removeBtn = createIconButton({
+      className: 'btn btn-ghost btn-xs remove-fallback-btn',
+      ariaLabel: `Remove fallback model ${idx + 1}`,
+      title: 'Remove this fallback model',
+      iconHtml: '✕'
+    });
     removeBtn.addEventListener('click', () => {
       fallbackList.splice(idx, 1);
       currentSettings.geminiFallbackModels = [...fallbackList];
@@ -493,6 +514,18 @@ export function initSettingsModal(): void {
         if (tab) switchSettingsTab(tab);
       }
     });
+    initTabList({
+      tablistEl: tabsNav,
+      tabSelector: '.settings-tab-btn',
+      getPanelForTab: tab => {
+        const target = tab.getAttribute('data-tab');
+        return target ? document.getElementById(`settingsTabPane_${target}`) : null;
+      },
+      onSelect: tab => {
+        const target = tab.getAttribute('data-tab');
+        if (target) switchSettingsTab(target);
+      }
+    });
   }
 
   // Password visibility toggles
@@ -500,7 +533,9 @@ export function initSettingsModal(): void {
     geminiToggle.addEventListener('click', () => {
       const isPassword = geminiKeyInput.type === 'password';
       geminiKeyInput.type = isPassword ? 'text' : 'password';
-      geminiToggle.textContent = isPassword ? '🙈' : '👁️';
+      geminiToggle.setAttribute('aria-pressed', String(isPassword));
+      geminiToggle.setAttribute('aria-label', isPassword ? 'Hide Gemini API key' : 'Show Gemini API key');
+      geminiToggle.innerHTML = `<span aria-hidden="true">${isPassword ? '🙈' : '👁️'}</span>`;
     });
   }
 
@@ -508,7 +543,9 @@ export function initSettingsModal(): void {
     braveToggle.addEventListener('click', () => {
       const isPassword = braveKeyInput.type === 'password';
       braveKeyInput.type = isPassword ? 'text' : 'password';
-      braveToggle.textContent = isPassword ? '🙈' : '👁️';
+      braveToggle.setAttribute('aria-pressed', String(isPassword));
+      braveToggle.setAttribute('aria-label', isPassword ? 'Hide Brave Search API key' : 'Show Brave Search API key');
+      braveToggle.innerHTML = `<span aria-hidden="true">${isPassword ? '🙈' : '👁️'}</span>`;
     });
   }
 
@@ -522,6 +559,7 @@ export function initSettingsModal(): void {
           discoverStatus.className = 'settings-status-badge error';
           discoverStatus.textContent = 'Please enter a Gemini API key first.';
         }
+        announceAssertive('Please enter a Gemini API key first.');
         return;
       }
 
@@ -530,6 +568,7 @@ export function initSettingsModal(): void {
         discoverStatus.className = 'settings-status-badge loading';
         discoverStatus.textContent = 'Fetching models from Gemini API…';
       }
+      announcePolite('Fetching models from Gemini API');
       discoverBtn.setAttribute('disabled', 'true');
 
       const result = await fetchAvailableModels(key);
@@ -545,17 +584,21 @@ export function initSettingsModal(): void {
         }
         renderFallbackChainList();
 
+        const msg = `✓ Discovered ${result.models.length} models for your key`;
         if (discoverStatus) {
           discoverStatus.style.display = 'inline-flex';
           discoverStatus.className = 'settings-status-badge success';
-          discoverStatus.textContent = `✓ Discovered ${result.models.length} models for your key`;
+          discoverStatus.textContent = msg;
         }
+        announcePolite(msg);
       } else {
+        const msg = result.error || 'Failed to fetch models.';
         if (discoverStatus) {
           discoverStatus.style.display = 'inline-flex';
           discoverStatus.className = 'settings-status-badge error';
-          discoverStatus.textContent = result.error || 'Failed to fetch models.';
+          discoverStatus.textContent = msg;
         }
+        announceAssertive(msg);
       }
     });
   }
@@ -594,6 +637,7 @@ export function initSettingsModal(): void {
           testStatus.className = 'settings-status-badge error';
           testStatus.textContent = 'Please enter a Gemini API key.';
         }
+        announceAssertive('Please enter a Gemini API key.');
         return;
       }
 
@@ -602,6 +646,7 @@ export function initSettingsModal(): void {
         testStatus.className = 'settings-status-badge loading';
         testStatus.textContent = 'Testing connection…';
       }
+      announcePolite('Testing Gemini API connection');
 
       testAiBtn.setAttribute('disabled', 'true');
       const result = await testGeminiConnection(geminiKey, model, checkDecisionsApi);
@@ -611,6 +656,11 @@ export function initSettingsModal(): void {
         testStatus.style.display = 'inline-flex';
         testStatus.className = `settings-status-badge ${result.success ? 'success' : 'error'}`;
         testStatus.textContent = result.message;
+      }
+      if (result.success) {
+        announcePolite(result.message);
+      } else {
+        announceAssertive(result.message);
       }
     });
   }

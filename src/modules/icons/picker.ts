@@ -84,17 +84,20 @@ export function renderIconCandidates(
   iconCandidatesGrid.innerHTML = '';
 
   candidates.forEach(cand => {
-    const card = document.createElement('div');
+    const card = document.createElement('button');
+    card.type = 'button';
     const isActive = cand.id === selectedCandidateId;
     card.className = `icon-candidate-card ${isActive ? 'is-active' : ''}`;
     card.setAttribute('data-candidate-id', cand.id);
+    card.setAttribute('aria-pressed', String(isActive));
+    card.setAttribute('aria-label', `Use ${cand.name} icon source`);
 
     card.innerHTML = `
-      ${isActive ? '<div class="candidate-check-badge">✓</div>' : ''}
+      ${isActive ? '<div class="candidate-check-badge" aria-hidden="true">✓</div>' : ''}
       <div class="candidate-icon-box">
-        <img src="${escapeHtml(cand.iconSrc)}" alt="" onerror="this.parentElement.innerHTML='<span class=\\'icon-fallback\\'>🌐</span>'">
+        <img src="${escapeHtml(cand.iconSrc)}" alt="" onerror="this.parentElement.innerHTML='<span class=\\'icon-fallback\\' aria-hidden=\\'true\\'>🌐</span>'">
       </div>
-      <span class="candidate-source-name" title="${cand.name}">${cand.tag} ${cand.name}</span>
+      <span class="candidate-source-name" title="${escapeHtml(cand.name)}"><span aria-hidden="true">${escapeHtml(cand.tag)}</span> ${escapeHtml(cand.name)}</span>
     `;
 
     card.addEventListener('click', e => {
@@ -102,7 +105,7 @@ export function renderIconCandidates(
       selectedCandidateId = cand.id;
       if (entryIcon) entryIcon.value = cand.iconSrc;
       if (entryIconPreview) {
-        entryIconPreview.innerHTML = `<img src="${escapeHtml(cand.iconSrc)}" alt="" onerror="this.parentElement.innerHTML='<span class=\\'icon-fallback\\'>🌐</span>'">`;
+        entryIconPreview.innerHTML = `<img src="${escapeHtml(cand.iconSrc)}" alt="" onerror="this.parentElement.innerHTML='<span class=\\'icon-fallback\\' aria-hidden=\\'true\\'>🌐</span>'">`;
       }
       renderIconCandidates(url, scrapedIconUrl, cand.id);
     });

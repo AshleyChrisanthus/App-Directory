@@ -8,6 +8,7 @@ import {
 import { state } from '../../core/state';
 import { notifyOtherTabs } from '../../core/storage';
 import { escapeHtml, sanitizeHexColor, showToast } from '../../utils/dom';
+import { modalDialogController } from '../../utils/dialog';
 import { THEME_PRESETS } from './presets';
 import {
   calculateSolarTimeOfDay,
@@ -277,13 +278,16 @@ export function renderPresetPalettes(): void {
   presetPalettesGrid.innerHTML = '';
 
   THEME_PRESETS.forEach(preset => {
-    const card = document.createElement('div');
+    const card = document.createElement('button');
+    card.type = 'button';
     const isActive = preset.id === activePreset.id;
     card.className = `palette-card ${isActive ? 'active' : ''}`;
+    card.setAttribute('aria-pressed', String(isActive));
+    card.setAttribute('aria-label', `${preset.name}: ${preset.desc}`);
     const swatches = (preset.swatches && preset.swatches[currentMode]) || (preset.swatches && preset.swatches.dark) || [];
 
     card.innerHTML = `
-      <div class="palette-preview-bar">
+      <div class="palette-preview-bar" aria-hidden="true">
         ${swatches.map(c => `<div class="palette-swatch" style="background: ${c};"></div>`).join('')}
       </div>
       <div class="palette-name">${escapeHtml(preset.name)}</div>
@@ -527,13 +531,25 @@ export function openThemeModal(): void {
   syncColorPickersFromDOM();
   renderCategoryColorsList();
   const themeModalBackdrop = document.getElementById('themeModalBackdrop');
-  if (themeModalBackdrop) themeModalBackdrop.classList.add('active');
-  document.body.style.overflow = 'hidden';
+  const themeModal = document.getElementById('themeModal');
+  if (themeModalBackdrop) {
+    themeModalBackdrop.classList.add('active');
+    if (themeModal) {
+      modalDialogController.open({
+        backdropEl: themeModalBackdrop,
+        dialogEl: themeModal,
+        initialFocus: document.getElementById('themeTabPalettes') || themeModal,
+        onRequestClose: closeThemeModal
+      });
+    }
+  }
 }
 
 export function closeThemeModal(): void {
   const themeModalBackdrop = document.getElementById('themeModalBackdrop');
-  if (themeModalBackdrop) themeModalBackdrop.classList.remove('active');
-  document.body.style.overflow = '';
+  if (themeModalBackdrop) {
+    themeModalBackdrop.classList.remove('active');
+    modalDialogController.close(themeModalBackdrop);
+  }
 }
 

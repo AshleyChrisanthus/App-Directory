@@ -1,7 +1,8 @@
 import { CAT_COLORS_KEY } from '../../core/constants';
 import { state } from '../../core/state';
 import { getLatestStoredEntries, saveEntriesBatch } from '../../core/storage';
-import { escapeHtml, showToast } from '../../utils/dom';
+import { escapeHtml, renderIconButtonHtml, showToast } from '../../utils/dom';
+import { modalDialogController } from '../../utils/dialog';
 import { getCategoryTagStyle } from '../theme/theme';
 import { getUsedCategories } from './manager';
 
@@ -12,6 +13,7 @@ export function openCatModal(onUpdate?: () => void): void {
     catModalUpdateCallback = onUpdate;
   }
   const catModalBackdrop = document.getElementById('catModalBackdrop');
+  const catModal = document.getElementById('catModal');
   const catModalSearchInput = document.getElementById('catModalSearchInput') as HTMLInputElement | null;
   const catModalSearchClearBtn = document.getElementById('catModalSearchClearBtn');
 
@@ -24,10 +26,14 @@ export function openCatModal(onUpdate?: () => void): void {
   renderCatList('', catModalUpdateCallback || undefined);
   if (catModalBackdrop) {
     catModalBackdrop.classList.add('active');
-  }
-  document.body.style.overflow = 'hidden';
-  if (catModalSearchInput) {
-    setTimeout(() => catModalSearchInput.focus(), 60);
+    if (catModal) {
+      modalDialogController.open({
+        backdropEl: catModalBackdrop,
+        dialogEl: catModal,
+        initialFocus: catModalSearchInput || catModal,
+        onRequestClose: closeCatModal
+      });
+    }
   }
 }
 
@@ -35,8 +41,8 @@ export function closeCatModal(): void {
   const catModalBackdrop = document.getElementById('catModalBackdrop');
   if (catModalBackdrop) {
     catModalBackdrop.classList.remove('active');
+    modalDialogController.close(catModalBackdrop);
   }
-  document.body.style.overflow = '';
 }
 
 export function renameCategory(oldName: string, newName: string, onUpdate?: () => void): void {
@@ -153,12 +159,13 @@ export function renderCatList(query = '', onUpdate?: () => void): void {
   filtered.forEach(([cat, count]) => {
     const row = document.createElement('div');
     row.className = 'cat-row';
+    const safeCat = escapeHtml(cat);
     row.innerHTML = `
-      <span class="cat-row-name" ${getCategoryTagStyle(cat)} style="display:inline-block;padding:2px 8px;border-radius:4px;font-weight:600;">${escapeHtml(cat)}</span>
+      <span class="cat-row-name" ${getCategoryTagStyle(cat)} style="display:inline-block;padding:2px 8px;border-radius:4px;font-weight:600;">${safeCat}</span>
       <span class="cat-row-count">${count} site${count !== 1 ? 's' : ''}</span>
       <div class="cat-row-actions">
-        <button class="btn btn-ghost rename-btn" title="Rename">✏️</button>
-        <button class="btn btn-danger delete-btn" title="Delete">🗑️</button>
+        ${renderIconButtonHtml({ className: 'btn btn-ghost rename-btn', ariaLabel: `Rename category ${cat}`, title: 'Rename', iconHtml: '✏️' })}
+        ${renderIconButtonHtml({ className: 'btn btn-danger delete-btn', ariaLabel: `Delete category ${cat}`, title: 'Delete', iconHtml: '🗑️' })}
       </div>
     `;
 
@@ -174,6 +181,7 @@ export function renderCatList(query = '', onUpdate?: () => void): void {
         input.type = 'text';
         input.className = 'cat-row-input';
         input.value = cat;
+        input.setAttribute('aria-label', `Rename category ${cat}`);
         nameEl.replaceWith(input);
         input.focus();
         input.select();
