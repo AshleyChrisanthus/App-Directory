@@ -25,12 +25,14 @@ function setStatus(text: string, type: 'success' | 'error' | '' = ''): void {
   statusMessage.className = type ? `status ${type}` : 'status';
 }
 
-function wireVisibilityToggle(btn: HTMLElement | null, input: HTMLInputElement | null): void {
+function wireVisibilityToggle(btn: HTMLElement | null, input: HTMLInputElement | null, keyLabel: string): void {
   if (!btn || !input) return;
   btn.addEventListener('click', () => {
     const isPassword = input.type === 'password';
     input.type = isPassword ? 'text' : 'password';
     btn.textContent = isPassword ? 'Hide' : 'Show';
+    btn.setAttribute('aria-pressed', String(isPassword));
+    btn.setAttribute('aria-label', `${isPassword ? 'Hide' : 'Show'} ${keyLabel}`);
   });
 }
 
@@ -68,8 +70,8 @@ function loadSettings(): void {
   });
 }
 
-wireVisibilityToggle(toggleGeminiKeyBtn, geminiKeyInput);
-wireVisibilityToggle(toggleBraveKeyBtn, braveKeyInput);
+wireVisibilityToggle(toggleGeminiKeyBtn, geminiKeyInput, 'Google Gemini API key');
+wireVisibilityToggle(toggleBraveKeyBtn, braveKeyInput, 'Brave Search API key');
 
 if (form) {
   form.addEventListener('submit', (e) => {

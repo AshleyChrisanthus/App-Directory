@@ -3,6 +3,7 @@
 
 import modalCss from './modal.css';
 import { getEntryFolderIds } from '../utils/collections';
+import { createShadowDialogController, syncComboboxAria } from './modalA11y';
 import {
   isExtensionContextValid,
   escapeHtml,
@@ -196,21 +197,26 @@ function renderPaletteModal(
       <!-- Search View -->
       <div id="ad-palette-search-container" style="display:flex; flex-direction:column;">
         <div class="ad-palette-search-bar">
-          <span class="ad-palette-search-icon">🔍</span>
+          <span class="ad-palette-search-icon" aria-hidden="true">🔍</span>
           <input
             type="text"
             id="ad-palette-input"
             class="ad-palette-input"
             placeholder="Search saved websites (Alt+K)..."
+            aria-label="Search saved websites"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded="true"
+            aria-controls="ad-palette-results"
             autocomplete="off"
             spellcheck="false"
           >
           <span id="ad-palette-counter" class="ad-palette-counter">${filteredBookmarks.length} sites</span>
-          <button type="button" id="ad-palette-hidden-toggle" class="ad-palette-hidden-toggle" aria-pressed="false" title="Include hidden collection webpages in search">🙈 Hidden</button>
-          <span id="ad-palette-esc-btn" class="ad-palette-esc-badge" title="Close">ESC</span>
+          <button type="button" id="ad-palette-hidden-toggle" class="ad-palette-hidden-toggle" aria-pressed="false" title="Include hidden collection webpages in search"><span aria-hidden="true">🙈</span> Hidden</button>
+          <button type="button" id="ad-palette-esc-btn" class="ad-palette-esc-badge" title="Close" aria-label="Close command palette">ESC</button>
         </div>
 
-        <div id="ad-palette-results" class="ad-palette-results"></div>
+        <div id="ad-palette-results" class="ad-palette-results" role="listbox" aria-label="Saved website results" tabindex="0"></div>
 
         <div class="ad-palette-footer">
           <div class="ad-palette-footer-shortcuts">
@@ -229,7 +235,7 @@ function renderPaletteModal(
           <button type="button" class="ad-palette-back-btn" id="ad-palette-back-btn">
             ← Back to search
           </button>
-          <span id="ad-palette-action-esc-btn" class="ad-palette-esc-badge" title="Close">ESC</span>
+          <button type="button" id="ad-palette-action-esc-btn" class="ad-palette-esc-badge" title="Close" aria-label="Close command palette">ESC</button>
         </div>
 
         <div class="ad-palette-target-info" id="ad-palette-target-info">
@@ -241,16 +247,16 @@ function renderPaletteModal(
         <div class="ad-palette-choices-list" id="ad-palette-choices-list">
           ${ACTION_CHOICES.map(
             (choice, idx) => `
-            <div class="ad-palette-choice-card ${idx === 0 ? 'is-selected' : ''}" data-choice="${choice.id}" data-index="${idx}">
-              <div class="ad-palette-choice-icon">${choice.icon}</div>
+            <button type="button" class="ad-palette-choice-card ${idx === 0 ? 'is-selected' : ''}" data-choice="${choice.id}" data-index="${idx}">
+              <div class="ad-palette-choice-icon" aria-hidden="true">${choice.icon}</div>
               <div class="ad-palette-choice-text">
                 <div class="ad-palette-choice-title">${escapeHtml(choice.title)}</div>
                 <div class="ad-palette-choice-desc">${escapeHtml(choice.desc)}</div>
               </div>
-              <div class="ad-palette-choice-kbd">
+              <div class="ad-palette-choice-kbd" aria-hidden="true">
                 <span class="ad-palette-kbd">${choice.kbd}</span>
               </div>
-            </div>
+            </button>
           `
           ).join('')}
         </div>
@@ -271,7 +277,7 @@ function renderPaletteModal(
           <button type="button" class="ad-palette-back-btn" id="ad-palette-update-back-btn">
             ← Back to actions
           </button>
-          <span id="ad-palette-update-esc-btn" class="ad-palette-esc-badge" title="Close">ESC</span>
+          <button type="button" id="ad-palette-update-esc-btn" class="ad-palette-esc-badge" title="Close" aria-label="Close command palette">ESC</button>
         </div>
 
         <div class="ad-palette-update-diff" id="ad-palette-update-diff">
@@ -330,8 +336,8 @@ function renderPaletteModal(
       </div>
 
       <!-- Floating Confirmation Toast -->
-      <div class="ad-palette-toast" id="ad-palette-toast">
-        <span>✓</span>
+      <div class="ad-palette-toast" id="ad-palette-toast" role="status" aria-live="polite">
+        <span aria-hidden="true">✓</span>
         <span id="ad-palette-toast-msg">Opened in background tab</span>
       </div>
     </div>
@@ -340,13 +346,16 @@ function renderPaletteModal(
   shadow.appendChild(backdrop);
   document.body.appendChild(host);
 
+  const paletteCardEl = shadow.querySelector<HTMLElement>('.ad-palette-card') || backdrop;
+  const dialogCtrl = createShadowDialogController(shadow, paletteCardEl, {
+    label: 'App Directory Command Palette'
+  });
+
   // Trigger animation & focus
   requestAnimationFrame(() => {
     backdrop.classList.add('ad-visible');
     const input = shadow.getElementById('ad-palette-input') as HTMLInputElement | null;
-    if (input) {
-      input.focus();
-    }
+    dialogCtrl.focusInitial(input);
   });
 
   const searchContainer = shadow.getElementById('ad-palette-search-container');
@@ -401,6 +410,7 @@ function renderPaletteModal(
       window.removeEventListener('keydown', keyHandler, true);
     }
     backdrop.classList.remove('ad-visible');
+    dialogCtrl.restoreFocus();
     setTimeout(() => host.remove(), 200);
   };
 
@@ -452,6 +462,10 @@ function renderPaletteModal(
             ? 'Already points to this page'
             : `Replace ${getDomain(bookmark.url)} → ${getDomain(currentPageUrl)}`;
         }
+      }
+      const firstChoice = choicesListEl.querySelector<HTMLElement>('.ad-palette-choice-card');
+      if (firstChoice && typeof firstChoice.focus === 'function') {
+        requestAnimationFrame(() => firstChoice.focus());
       }
     }
 
@@ -813,13 +827,16 @@ function renderPaletteModal(
     const nextEl = renderedRowEls[searchSelectedIndex] || null;
     if (activeRowEl && activeRowEl !== nextEl) {
       activeRowEl.classList.remove('is-selected');
+      activeRowEl.setAttribute('aria-selected', 'false');
     }
     if (nextEl) {
       nextEl.classList.add('is-selected');
+      nextEl.setAttribute('aria-selected', 'true');
       if (typeof nextEl.scrollIntoView === 'function') {
         nextEl.scrollIntoView({ block: 'nearest' });
       }
     }
+    syncComboboxAria(searchInput, resultsContainer, currentView === 'search', nextEl);
     activeRowEl = nextEl;
   };
 
@@ -865,9 +882,9 @@ function renderPaletteModal(
         ${Array.isArray(entry.categories) && entry.categories[0] ? `<span class="ad-palette-tag">${escapeHtml(entry.categories[0])}</span>` : ''}
       </div>
       <div class="ad-palette-quick-actions">
-        <button type="button" class="ad-palette-quick-btn" data-mode="current" title="Open in Current Tab (Enter)">📄</button>
-        <button type="button" class="ad-palette-quick-btn" data-mode="new-tab" title="Open in New Tab (Ctrl+Enter)">↗️</button>
-        <button type="button" class="ad-palette-quick-btn" data-mode="background-tab" title="Open in Background Tab (Shift+Enter)">⧉</button>
+        <button type="button" class="ad-palette-quick-btn" data-mode="current" title="Open in Current Tab (Enter)" aria-label="Open ${escapeHtml(entry.name || 'bookmark')} in current tab"><span aria-hidden="true">📄</span></button>
+        <button type="button" class="ad-palette-quick-btn" data-mode="new-tab" title="Open in New Tab (Ctrl+Enter)" aria-label="Open ${escapeHtml(entry.name || 'bookmark')} in new tab"><span aria-hidden="true">↗️</span></button>
+        <button type="button" class="ad-palette-quick-btn" data-mode="background-tab" title="Open in Background Tab (Shift+Enter)" aria-label="Open ${escapeHtml(entry.name || 'bookmark')} in background tab"><span aria-hidden="true">⧉</span></button>
       </div>
     `;
     return row;
@@ -1190,6 +1207,12 @@ function renderPaletteModal(
         }
         return;
       }
+      return;
+    }
+
+    // Trap Tab inside closed ShadowRoot dialog
+    if (dialogCtrl.trapTab(e)) {
+      e.stopPropagation();
       return;
     }
 

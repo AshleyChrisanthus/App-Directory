@@ -1,6 +1,7 @@
 import modalCss from './modal.css';
 import { extractPageContext } from './domExtractor';
 import { togglePaletteModal } from './paletteModal';
+import { createShadowDialogController, setDrawerOpen, syncComboboxAria } from './modalA11y';
 import { getEntryFolderIds } from '../utils/collections';
 import {
   isExtensionContextValid,
@@ -137,14 +138,14 @@ function renderModal(
     <div class="ad-modal-card">
       <div class="ad-modal-header">
         <div class="ad-modal-title-group">
-          <div class="ad-app-icon">📁</div>
-          <span class="ad-modal-title">Add to App Directory</span>
+          <div class="ad-app-icon" aria-hidden="true">📁</div>
+          <span class="ad-modal-title" id="ad-modal-title">Add to App Directory</span>
           <span class="ad-badge-local">Local DB</span>
-          ${matchedEntry ? `<button type="button" class="ad-duplicate-banner-trigger" id="ad-duplicate-banner-btn" title="View already saved bookmark details">⚠️ Saved in Database</button>` : ''}
+          ${matchedEntry ? `<button type="button" class="ad-duplicate-banner-trigger" id="ad-duplicate-banner-btn" title="View already saved bookmark details"><span aria-hidden="true">⚠️</span> Saved in Database</button>` : ''}
         </div>
         <div class="ad-header-actions">
-          <button type="button" class="ad-icon-btn" id="ad-settings-toggle-btn" title="Companion AI Settings">⚙️</button>
-          <button type="button" class="ad-close-btn" id="ad-close-btn" title="Close (Esc)">✕</button>
+          <button type="button" class="ad-icon-btn" id="ad-settings-toggle-btn" title="Companion AI Settings" aria-label="Companion AI Settings"><span aria-hidden="true">⚙️</span></button>
+          <button type="button" class="ad-close-btn" id="ad-close-btn" title="Close (Esc)" aria-label="Close Add to App Directory dialog"><span aria-hidden="true">✕</span></button>
         </div>
       </div>
 
@@ -167,16 +168,16 @@ function renderModal(
         <div class="ad-form-group">
           <div class="ad-category-header-row">
             <label class="ad-form-label" style="margin-bottom:0;">Collections <span style="font-weight:400;text-transform:none;opacity:0.7;">(optional)</span></label>
-            <div class="ad-fav-toggle ad-fav-toggle-compact" id="ad-fav-toggle" title="Pin to Favorites">
-              <span class="ad-fav-star">☆</span>
+            <button type="button" class="ad-fav-toggle ad-fav-toggle-compact" id="ad-fav-toggle" title="Pin to Favorites" aria-pressed="false">
+              <span class="ad-fav-star" aria-hidden="true">☆</span>
               <span>Favorite</span>
-            </div>
+            </button>
           </div>
           <div class="ad-collections-picker" id="ad-collections-picker">
             ${availableFolders.length > 0
               ? availableFolders.map((f) => {
                   const safeColor = sanitizeHexColor(f.color, '');
-                  return `<button type="button" class="ad-collection-pill" data-folder-id="${escapeHtml(f.id)}" style="${safeColor ? `--ad-col-color:${safeColor};` : ''}"><span>${escapeHtml(f.icon || '📁')}</span><span>${escapeHtml(f.name)}</span></button>`;
+                  return `<button type="button" class="ad-collection-pill" aria-pressed="false" data-folder-id="${escapeHtml(f.id)}" style="${safeColor ? `--ad-col-color:${safeColor};` : ''}"><span aria-hidden="true">${escapeHtml(f.icon || '📁')}</span><span>${escapeHtml(f.name)}</span></button>`;
                 }).join('')
               : '<span class="ad-collections-empty">No collections created yet</span>'
             }
@@ -192,18 +193,18 @@ function renderModal(
 
         <div class="ad-form-group ad-categories-field">
           <div class="ad-category-header-row">
-            <label class="ad-form-label" style="margin-bottom:0;">Categories</label>
+            <label class="ad-form-label" for="ad-tag-input" style="margin-bottom:0;">Categories</label>
             <div class="ad-ai-status-group">
-              <span class="ad-classify-badge ad-badge-setup" id="ad-classify-badge" title="AI Tagging status">⚙️ Setup AI</span>
-              <button type="button" class="ad-reclassify-btn" id="ad-reclassify-btn" title="Re-classify with AI (Alt+Click to force Brave Search)" style="display:none;">↻</button>
+              <button type="button" class="ad-classify-badge ad-badge-setup" id="ad-classify-badge" title="AI Tagging status" aria-expanded="false"><span aria-hidden="true">⚙️</span> Setup AI</button>
+              <button type="button" class="ad-reclassify-btn" id="ad-reclassify-btn" title="Re-classify with AI (Alt+Click to force Brave Search)" aria-label="Re-classify with AI" style="display:none;"><span aria-hidden="true">↻</span></button>
             </div>
           </div>
           <div class="ad-tags-wrapper" id="ad-tags-wrapper">
-            <input type="text" class="ad-tag-input" id="ad-tag-input" placeholder="Type category and press Enter..." autocomplete="off">
+            <input type="text" class="ad-tag-input" id="ad-tag-input" placeholder="Type category and press Enter..." role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="ad-suggestions-popup" autocomplete="off">
           </div>
           <div class="ad-reasoning-card" id="ad-reasoning-card"></div>
-          <div class="ad-new-tags-notice" id="ad-new-tags-notice" style="display:none;"></div>
-          <div class="ad-suggestions-popup" id="ad-suggestions-popup"></div>
+          <div class="ad-new-tags-notice" id="ad-new-tags-notice" role="status" aria-live="polite" style="display:none;"></div>
+          <div class="ad-suggestions-popup" id="ad-suggestions-popup" role="listbox" aria-label="Category suggestions"></div>
         </div>
 
         <div class="ad-form-group">
@@ -224,12 +225,12 @@ function renderModal(
 
       <!-- Duplicate Suggestion Drawer (Right Side Panel) -->
       ${matchedEntry ? `
-      <div class="ad-duplicate-drawer" id="ad-duplicate-drawer">
+      <div class="ad-duplicate-drawer" id="ad-duplicate-drawer" inert aria-hidden="true">
         <div class="ad-duplicate-header">
           <div class="ad-duplicate-title">
-            <span>⚠️</span> Already Saved in Database
+            <span aria-hidden="true">⚠️</span> Already Saved in Database
           </div>
-          <button type="button" class="ad-icon-btn" id="ad-duplicate-close-btn" title="Dismiss / Back">✕</button>
+          <button type="button" class="ad-icon-btn" id="ad-duplicate-close-btn" title="Dismiss / Back" aria-label="Close duplicate details drawer"><span aria-hidden="true">✕</span></button>
         </div>
         <div class="ad-duplicate-body">
           <div class="ad-duplicate-notice">
@@ -280,7 +281,7 @@ function renderModal(
       </div>
       ` : ''}
 
-      <div class="ad-success-overlay" id="ad-success-overlay">
+      <div class="ad-success-overlay" id="ad-success-overlay" role="status" aria-live="polite">
         <div class="ad-success-icon">✓</div>
         <div class="ad-success-text">Saved to App Directory!</div>
         <div class="ad-success-sub" id="ad-success-sub">Synced to your local database</div>
@@ -306,13 +307,20 @@ function renderModal(
     );
   }
 
+  const modalCardEl = shadow.querySelector<HTMLElement>('.ad-modal-card') || backdrop;
+  const dialogCtrl = createShadowDialogController(shadow, modalCardEl, {
+    labelledBy: 'ad-modal-title'
+  });
+
   // Trigger animation
   requestAnimationFrame(() => {
     backdrop.classList.add('ad-visible');
     const nameInput = shadow.getElementById('ad-name-input') as HTMLInputElement | null;
     if (nameInput) {
-      nameInput.focus();
+      dialogCtrl.focusInitial(nameInput);
       nameInput.select();
+    } else {
+      dialogCtrl.focusInitial();
     }
   });
 
@@ -329,6 +337,7 @@ function renderModal(
       window.removeEventListener('keydown', keyHandler, true);
     }
     backdrop.classList.remove('ad-visible');
+    dialogCtrl.restoreFocus();
     setTimeout(() => host.remove(), 200);
   };
 
@@ -360,6 +369,7 @@ function renderModal(
     favToggle.addEventListener('click', () => {
       isFavorite = !isFavorite;
       favToggle.classList.toggle('active', isFavorite);
+      favToggle.setAttribute('aria-pressed', String(isFavorite));
       const star = favToggle.querySelector('.ad-fav-star');
       if (star) star.textContent = isFavorite ? '★' : '☆';
     });
@@ -396,9 +406,11 @@ function renderModal(
         if (idx >= 0) {
           selectedFolderIds.splice(idx, 1);
           pill.classList.remove('active');
+          pill.setAttribute('aria-pressed', 'false');
         } else {
           selectedFolderIds.push(fid);
           pill.classList.add('active');
+          pill.setAttribute('aria-pressed', 'true');
         }
         updateExtensionHiddenVisibility();
       });
@@ -434,9 +446,9 @@ function renderModal(
 
     if (isNewTag) {
       chip.setAttribute('title', 'New category (does not exist in App Directory yet)');
-      chip.innerHTML = `<span style="font-weight:700;font-size:11px;opacity:0.9;">✦ NEW:</span> ${escapeHtml(trimmed)} <span class="ad-remove-tag" title="Remove">✕</span>`;
+      chip.innerHTML = `<span style="font-weight:700;font-size:11px;opacity:0.9;">✦ NEW:</span> ${escapeHtml(trimmed)} <button type="button" class="ad-remove-tag" title="Remove" aria-label="Remove ${escapeHtml(trimmed)} category"><span aria-hidden="true">✕</span></button>`;
     } else {
-      chip.innerHTML = `${escapeHtml(trimmed)} <span class="ad-remove-tag" title="Remove">✕</span>`;
+      chip.innerHTML = `${escapeHtml(trimmed)} <button type="button" class="ad-remove-tag" title="Remove" aria-label="Remove ${escapeHtml(trimmed)} category"><span aria-hidden="true">✕</span></button>`;
     }
 
     chip.querySelector('.ad-remove-tag')?.addEventListener('click', (e) => {
@@ -468,12 +480,16 @@ function renderModal(
 
     if (matches.length === 0) {
       suggestionsPopup.classList.remove('ad-show');
+      syncComboboxAria(tagInput, suggestionsPopup, false, null);
       return;
     }
 
-    matches.slice(0, 8).forEach((cat) => {
+    matches.slice(0, 8).forEach((cat, idx) => {
       const item = document.createElement('div');
       item.className = 'ad-suggestion-item';
+      item.id = `ad-suggest-opt-${idx}`;
+      item.setAttribute('role', 'option');
+      item.setAttribute('aria-selected', 'false');
       item.innerHTML = `
         <span class="ad-suggest-tag-name">${escapeHtml(cat)}</span>
         <span class="ad-suggest-tag-hint">Press Enter</span>
@@ -491,14 +507,19 @@ function renderModal(
     });
 
     suggestionsPopup.classList.add('ad-show');
+    syncComboboxAria(tagInput, suggestionsPopup, true, null);
   };
 
   const updateSuggestionHighlight = (items: HTMLElement[]): void => {
     items.forEach((el, idx) => {
-      el.classList.toggle('is-focused', idx === suggestionHighlightedIndex);
+      const active = idx === suggestionHighlightedIndex;
+      el.classList.toggle('is-focused', active);
+      el.setAttribute('aria-selected', String(active));
     });
-    if (suggestionHighlightedIndex >= 0 && items[suggestionHighlightedIndex]) {
-      items[suggestionHighlightedIndex].scrollIntoView({ block: 'nearest' });
+    const activeEl = suggestionHighlightedIndex >= 0 ? items[suggestionHighlightedIndex] || null : null;
+    syncComboboxAria(tagInput, suggestionsPopup, items.length > 0, activeEl);
+    if (activeEl) {
+      activeEl.scrollIntoView({ block: 'nearest' });
     }
   };
 
@@ -565,11 +586,12 @@ function renderModal(
   const duplicateDismissBtn = shadow.getElementById('ad-duplicate-dismiss-btn');
 
   const closeDuplicateDrawer = (): void => {
-    if (duplicateDrawer) duplicateDrawer.classList.remove('ad-show');
+    setDrawerOpen(duplicateDrawer, false);
+    duplicateBannerBtn?.focus();
   };
 
   const openDuplicateDrawer = (): void => {
-    if (duplicateDrawer) duplicateDrawer.classList.add('ad-show');
+    setDrawerOpen(duplicateDrawer, true, duplicateCloseBtn || duplicateDrawer);
   };
 
   if (duplicateBannerBtn) duplicateBannerBtn.addEventListener('click', openDuplicateDrawer);
@@ -979,9 +1001,13 @@ function renderModal(
     });
   }
 
-  // Global keys within modal - captured at window level for reliable Ctrl+Enter & Escape
+  // Global keys within modal - captured at window level for reliable Tab trap, Ctrl+Enter & Escape
   keyHandler = (e: KeyboardEvent): void => {
     if (!e.isTrusted) return;
+    if (dialogCtrl.trapTab(e)) {
+      e.stopPropagation();
+      return;
+    }
     const isCtrlEnter =
       (e.ctrlKey || e.metaKey) &&
       (e.key === 'Enter' || e.code === 'Enter' || e.code === 'NumpadEnter');

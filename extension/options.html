@@ -12,8 +12,8 @@
       --border: #30363d;
       --text: #e6edf3;
       --muted: #8b949e;
-      --accent: #3b82f6;
-      --accent-hover: #2563eb;
+      --accent: #2563eb;
+      --accent-hover: #1d4ed8;
       --success: #10b981;
       --danger: #ef4444;
     }
@@ -96,11 +96,23 @@
       background: #0d1117;
       color: var(--text);
       font-size: 0.9rem;
-      outline: none;
     }
     input:focus, select:focus {
-      border-color: var(--accent);
-      box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.25);
+      border-color: #60a5fa;
+      box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.25);
+    }
+    input:focus:not(:focus-visible), select:focus:not(:focus-visible) {
+      outline: none;
+    }
+    input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible {
+      outline: 2px solid #60a5fa;
+      outline-offset: 2px;
+    }
+    @media (forced-colors: active) {
+      input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible {
+        outline: 2px solid CanvasText;
+        outline-offset: 2px;
+      }
     }
     .hint {
       margin-top: 5px;
@@ -168,10 +180,10 @@
   </style>
 </head>
 <body>
-  <div class="container">
+  <main class="container">
     <div class="card">
       <div class="header">
-        <div class="logo">📁</div>
+        <div class="logo" aria-hidden="true">📁</div>
         <h1>App Directory Companion Settings</h1>
       </div>
       <p class="subtitle">Manage API keys and AI classification preferences securely inside this extension page.</p>
@@ -184,7 +196,7 @@
           <label class="field-label" for="geminiKeyInput">Google Gemini API Key</label>
           <div class="input-row">
             <input type="password" id="geminiKeyInput" placeholder="AIzaSy..." autocomplete="off" spellcheck="false">
-            <button type="button" id="toggleGeminiKeyBtn" title="Show/Hide key">Show</button>
+            <button type="button" id="toggleGeminiKeyBtn" title="Show or hide Google Gemini API key" aria-label="Show Google Gemini API key" aria-controls="geminiKeyInput" aria-pressed="false">Show</button>
           </div>
           <div class="hint">
             Free API key available at <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>.
@@ -205,7 +217,7 @@
           <label class="field-label" for="braveKeyInput">Brave Search API Key (Optional Fallback)</label>
           <div class="input-row">
             <input type="password" id="braveKeyInput" placeholder="BSA..." autocomplete="off" spellcheck="false">
-            <button type="button" id="toggleBraveKeyBtn" title="Show/Hide key">Show</button>
+            <button type="button" id="toggleBraveKeyBtn" title="Show or hide Brave Search API key" aria-label="Show Brave Search API key" aria-controls="braveKeyInput" aria-pressed="false">Show</button>
           </div>
           <div class="hint">
             Used only when page text is sparse or auth-walled. Free tier at <a href="https://brave.com/search/api/" target="_blank" rel="noopener noreferrer">Brave Search API</a>.
@@ -228,7 +240,7 @@
         </div>
       </form>
     </div>
-  </div>
+  </main>
   <script src="dist/options.js"></script>
 </body>
 </html>
