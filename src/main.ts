@@ -1563,6 +1563,65 @@ function initMobileSwipeFolderGesture(): void {
   }, { passive: true });
 }
 
+function initMobileMoreMenu(): void {
+  const triggerBtn = document.getElementById('mobileMoreActionsBtn') as HTMLButtonElement | null;
+  const menu = document.getElementById('mobileMoreActionsMenu');
+  if (!triggerBtn || !menu) return;
+
+  const setOpen = (open: boolean, restoreFocus = false): void => {
+    menu.hidden = !open;
+    triggerBtn.setAttribute('aria-expanded', String(open));
+    if (open) {
+      const firstItem = menu.querySelector<HTMLButtonElement>('.mobile-more-item');
+      firstItem?.focus();
+    } else if (restoreFocus) {
+      triggerBtn.focus();
+    }
+  };
+
+  triggerBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const isOpen = triggerBtn.getAttribute('aria-expanded') === 'true';
+    setOpen(!isOpen);
+  });
+
+  menu.addEventListener('click', (e) => {
+    const item = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('.mobile-more-item');
+    if (!item) return;
+    const targetId = item.getAttribute('data-trigger');
+    setOpen(false);
+    if (targetId) {
+      document.getElementById(targetId)?.click();
+    }
+  });
+
+  menu.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false, true);
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('.mobile-more-item'));
+      if (items.length === 0) return;
+      e.preventDefault();
+      const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+      const nextIdx =
+        e.key === 'ArrowDown'
+          ? (idx + 1) % items.length
+          : (idx - 1 + items.length) % items.length;
+      items[nextIdx].focus();
+    }
+  });
+
+  document.addEventListener('click', (e) => {
+    if (menu.hidden) return;
+    const target = e.target as Node | null;
+    if (target && !menu.contains(target) && !triggerBtn.contains(target)) {
+      setOpen(false);
+    }
+  });
+}
+
 // ── Initialize App ───────────────────────────────────────
 async function init(): Promise<void> {
   responsiveUiController.init({
@@ -1582,6 +1641,7 @@ async function init(): Promise<void> {
   initTopNavReveal();
   initMobileScrollControls();
   initMobileSwipeFolderGesture();
+  initMobileMoreMenu();
   initCommandPalette(paletteCallbacks);
   initSettingsModal();
 

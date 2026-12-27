@@ -362,42 +362,64 @@ export function renderFoldersSidebar(
   const frag = document.createDocumentFragment();
   state.folders.forEach(folder => {
     const folderCount = folderCounts.get(folder.id) || 0;
-    const item = document.createElement('button');
-    item.type = 'button';
-    item.className = `sidebar-nav-item ${state.activeFolderId === folder.id ? 'active' : ''}`;
-    item.setAttribute('data-folder-id', folder.id);
-    if (folder.color && item.style && typeof item.style.setProperty === 'function') {
-      item.style.setProperty('--folder-color', folder.color);
+    const isActive = state.activeFolderId === folder.id;
+    const safeFolderName = escapeHtml(folder.name);
+    const row = document.createElement('div');
+    row.className = `sidebar-nav-row${isActive ? ' active' : ''}`;
+    row.setAttribute('data-folder-id', folder.id);
+    if (folder.color && row.style && typeof row.style.setProperty === 'function') {
+      row.style.setProperty('--folder-color', folder.color);
     }
 
-    item.innerHTML = `
-      <span class="sidebar-item-icon">${escapeHtml(folder.icon || '📁')}</span>
-      <span class="sidebar-item-name">${escapeHtml(folder.name)}</span>
+    const selectBtn = document.createElement('button');
+    selectBtn.type = 'button';
+    selectBtn.className = `sidebar-nav-item${isActive ? ' active' : ''}`;
+    selectBtn.setAttribute('data-folder-id', folder.id);
+    if (isActive) {
+      selectBtn.setAttribute('aria-current', 'page');
+    }
+    selectBtn.innerHTML = `
+      <span class="sidebar-item-icon" aria-hidden="true">${escapeHtml(folder.icon || '📁')}</span>
+      <span class="sidebar-item-name">${safeFolderName}</span>
       <span class="sidebar-item-count">${folderCount}</span>
-      <div class="sidebar-item-actions">
-        <button type="button" class="sidebar-action-btn edit-folder-action" title="Edit collection">✏️</button>
-        <button type="button" class="sidebar-action-btn delete-folder-action" title="Delete collection">🗑️</button>
-      </div>
     `;
-
-    item.addEventListener('click', e => {
-      const target = e.target as HTMLElement;
-      if (target.closest('.edit-folder-action')) {
-        e.stopPropagation();
-        if (onEditFolder) onEditFolder(folder.id);
-        else openFolderModal(folder.id);
-        return;
-      }
-      if (target.closest('.delete-folder-action')) {
-        e.stopPropagation();
-        deleteFolder(folder.id, onFolderChanged);
-        return;
-      }
+    selectBtn.addEventListener('click', () => {
       setActiveFolder(folder.id, onFolderChanged);
     });
 
-    setupFolderDropTarget(item, folder.id, onFolderChanged);
-    frag.appendChild(item);
+    const actions = document.createElement('div');
+    actions.className = 'sidebar-item-actions';
+
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'sidebar-action-btn edit-folder-action';
+    editBtn.title = `Edit collection ${folder.name}`;
+    editBtn.setAttribute('aria-label', `Edit collection ${folder.name}`);
+    editBtn.innerHTML = '<span aria-hidden="true">✏️</span>';
+    editBtn.addEventListener('click', e => {
+      e.stopPropagation();
+      if (onEditFolder) onEditFolder(folder.id);
+      else openFolderModal(folder.id);
+    });
+
+    const deleteBtn = document.createElement('button');
+    deleteBtn.type = 'button';
+    deleteBtn.className = 'sidebar-action-btn delete-folder-action';
+    deleteBtn.title = `Delete collection ${folder.name}`;
+    deleteBtn.setAttribute('aria-label', `Delete collection ${folder.name}`);
+    deleteBtn.innerHTML = '<span aria-hidden="true">🗑️</span>';
+    deleteBtn.addEventListener('click', e => {
+      e.stopPropagation();
+      deleteFolder(folder.id, onFolderChanged);
+    });
+
+    actions.appendChild(editBtn);
+    actions.appendChild(deleteBtn);
+    row.appendChild(selectBtn);
+    row.appendChild(actions);
+
+    setupFolderDropTarget(row, folder.id, onFolderChanged);
+    frag.appendChild(row);
   });
   sidebarFoldersList.appendChild(frag);
 

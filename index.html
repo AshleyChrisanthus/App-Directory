@@ -98,6 +98,35 @@
           <svg class="icon-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
           <svg class="icon-responsive" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="M20 12h2"/><path d="m19.07 4.93-1.41 1.41"/><path d="M15.947 12.65a4 4 0 0 0-5.925-4.128"/><path d="M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6Z"/></svg>
         </button>
+        <!-- Mobile Overflow Menu for Desktop Tools (WCAG 2.2 SC 1.4.10 Reflow / F102) -->
+        <div class="mobile-more-menu-wrap" id="mobileMoreMenuWrap">
+          <button type="button" id="mobileMoreActionsBtn" class="btn btn-icon mobile-more-btn" title="More actions" aria-label="More actions" aria-haspopup="menu" aria-expanded="false" aria-controls="mobileMoreActionsMenu">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+          </button>
+          <div class="mobile-more-menu" id="mobileMoreActionsMenu" role="menu" aria-label="More actions" hidden>
+            <button type="button" class="mobile-more-item" role="menuitem" data-trigger="refreshAllBtn">
+              <span aria-hidden="true">🔄</span><span>Refresh Icons</span>
+            </button>
+            <button type="button" class="mobile-more-item" role="menuitem" data-trigger="healthCheckBtn">
+              <span aria-hidden="true">🩺</span><span>Check Links</span>
+            </button>
+            <button type="button" class="mobile-more-item" role="menuitem" data-trigger="importBtn">
+              <span aria-hidden="true">📥</span><span>Import</span>
+            </button>
+            <button type="button" class="mobile-more-item" role="menuitem" data-trigger="exportQuickBtn">
+              <span aria-hidden="true">📤</span><span>Export (.json)</span>
+            </button>
+            <button type="button" class="mobile-more-item" role="menuitem" data-trigger="exportClipboardBtn">
+              <span aria-hidden="true">📋</span><span>Copy JSON</span>
+            </button>
+            <button type="button" class="mobile-more-item" role="menuitem" data-trigger="themeCustomizerBtn">
+              <span aria-hidden="true">🎨</span><span>Customize Theme</span>
+            </button>
+            <button type="button" class="mobile-more-item" role="menuitem" data-trigger="manageCategoriesBtn">
+              <span aria-hidden="true">🏷️</span><span>Manage Categories</span>
+            </button>
+          </div>
+        </div>
       </div>
     </header>
 

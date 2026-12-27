@@ -1,7 +1,7 @@
 import type { BookmarkEntry, Folder, ViewLayoutMode } from '../../types';
 import { state } from '../../core/state';
 import { VIEW_LAYOUT_KEY } from '../../core/constants';
-import { escapeHtml, sanitizeHexColor, timeAgo, formatDateFull, getDomain } from '../../utils/dom';
+import { escapeHtml, sanitizeHexColor, sanitizeHttpUrl, timeAgo, formatDateFull, getDomain } from '../../utils/dom';
 import { normalizeVisitCount } from '../../core/storage';
 import { getCategoryTagStyle } from '../theme/theme';
 import { renderFoldersSidebar, setActiveFolder } from '../folders/sidebar';
@@ -15,6 +15,7 @@ import {
   toggleFavorite,
   toggleHiddenFromMain,
   removeEntryFromCollection,
+  recordBookmarkVisit,
   visitEntry
 } from './crud';
 import {
@@ -139,6 +140,28 @@ function bindGridDelegatedListeners(grid: HTMLElement): void {
       visitEntry(entryId, renderAfterVisit);
       return;
     }
+    const primaryLink = target.closest('a.bookmark-primary-link') as HTMLAnchorElement | null;
+    if (primaryLink) {
+      e.stopPropagation();
+      const safeUrl = recordBookmarkVisit(entryId);
+      if (!safeUrl) {
+        e.preventDefault();
+        return;
+      }
+      // Update visit counter text in place so keyboard focus stays on the link
+      const entry = state.entries.find(en => en.id === entryId);
+      if (entry) {
+        const count = normalizeVisitCount(entry.visitCount);
+        const visitEl = itemEl.querySelector('.meta-visit-count, .table-cell-visits');
+        if (visitEl) {
+          visitEl.textContent = count > 0 ? `${count} visit${count !== 1 ? 's' : ''}` : '—';
+        }
+      }
+      if (state.isInsightsOpen) {
+        renderInsightsDashboard(undefined, undefined, render);
+      }
+      return;
+    }
     if (state.pendingIcons.has(entryId)) {
       if (target.closest('.accept-icon-btn')) {
         e.stopPropagation();
@@ -239,9 +262,18 @@ export function setViewMode(mode: ViewLayoutMode): void {
   const viewTableBtn = document.getElementById('viewTableBtn');
   const viewIconsBtn = document.getElementById('viewIconsBtn');
 
-  if (viewCardsBtn) viewCardsBtn.classList.toggle('is-active', mode === 'cards');
-  if (viewTableBtn) viewTableBtn.classList.toggle('is-active', mode === 'table');
-  if (viewIconsBtn) viewIconsBtn.classList.toggle('is-active', mode === 'icons');
+  if (viewCardsBtn) {
+    viewCardsBtn.classList.toggle('is-active', mode === 'cards');
+    viewCardsBtn.setAttribute('aria-pressed', String(mode === 'cards'));
+  }
+  if (viewTableBtn) {
+    viewTableBtn.classList.toggle('is-active', mode === 'table');
+    viewTableBtn.setAttribute('aria-pressed', String(mode === 'table'));
+  }
+  if (viewIconsBtn) {
+    viewIconsBtn.classList.toggle('is-active', mode === 'icons');
+    viewIconsBtn.setAttribute('aria-pressed', String(mode === 'icons'));
+  }
 
   renderCardsOnly();
 }
@@ -260,12 +292,12 @@ function renderCollectionChipsHtml(folders: Folder[], showHiddenBadge: boolean):
   const folderTags = folders
     .map(
       folder =>
-        `<span class="tag folder-tag" data-folder-id="${escapeHtml(folder.id)}" style="--folder-color: ${escapeHtml(folder.color || '#0a84ff')}; background: color-mix(in srgb, var(--folder-color) 14%, transparent); color: var(--folder-color); border: 1px solid color-mix(in srgb, var(--folder-color) 32%, transparent);" title="Collection: ${escapeHtml(folder.name)} (Click to view collection)"><span>${escapeHtml(folder.icon || '📁')}</span> ${escapeHtml(folder.name)}</span>`
+        `<button type="button" class="tag folder-tag" data-folder-id="${escapeHtml(folder.id)}" style="--folder-color: ${escapeHtml(folder.color || '#0a84ff')}; background: color-mix(in srgb, var(--folder-color) 14%, transparent); color: var(--folder-color); border: 1px solid color-mix(in srgb, var(--folder-color) 32%, transparent);" title="Collection: ${escapeHtml(folder.name)} (Click to view collection)" aria-label="Filter by collection ${escapeHtml(folder.name)}"><span aria-hidden="true">${escapeHtml(folder.icon || '📁')}</span> ${escapeHtml(folder.name)}</button>`
     )
     .join('');
 
   const hiddenBadge = showHiddenBadge
-    ? `<span class="tag hidden-main-tag" title="Hidden from Main view">🙈 Hidden</span>`
+    ? `<span class="tag hidden-main-tag" title="Hidden from Main view"><span aria-hidden="true">🙈</span> Hidden</span>`
     : '';
 
   return `${hiddenBadge}${folderTags}`;
@@ -299,26 +331,31 @@ export function renderCard(
     ? (folderMap ? folderMap.get(state.activeFolderId) : state.folders.find(f => f.id === state.activeFolderId)) || null
     : null;
   const iconSrc = entry.icon || (entry as any).iconUrl || '';
+  const safeHref = sanitizeHttpUrl(entry.url);
+  const safeName = escapeHtml(entry.name);
+  const titleHtml = safeHref
+    ? `<a class="bookmark-primary-link" href="${escapeHtml(safeHref)}" target="_blank" rel="noopener noreferrer" draggable="false"><span class="card-title-text">${safeName}</span></a>`
+    : `<span class="card-title-text">${safeName}</span>`;
 
   card.innerHTML = `
-    <button class="card-favorite ${entry.isFavorite ? 'active' : ''}" title="${entry.isFavorite ? 'Unpin from favorites' : 'Pin to favorites'}">
-      ${entry.isFavorite ? '★' : '☆'}
+    <button type="button" class="card-favorite ${entry.isFavorite ? 'active' : ''}" aria-pressed="${entry.isFavorite ? 'true' : 'false'}" aria-label="${entry.isFavorite ? `Unpin ${safeName} from favorites` : `Pin ${safeName} to favorites`}" title="${entry.isFavorite ? 'Unpin from favorites' : 'Pin to favorites'}">
+      <span aria-hidden="true">${entry.isFavorite ? '★' : '☆'}</span>
     </button>
     <div class="card-top">
       <div class="card-icon" title="Current icon">
         ${iconSrc
-          ? `<img src="${escapeHtml(iconSrc)}" alt="" loading="lazy" decoding="async">`
-          : '<span class="icon-fallback">🌐</span>'
+          ? `<img src="${escapeHtml(iconSrc)}" alt="" loading="lazy" decoding="async" draggable="false">`
+          : '<span class="icon-fallback" aria-hidden="true">🌐</span>'
         }
       </div>
       <div class="card-info">
-        <div class="card-name" title="${escapeHtml(entry.name)}">
-          <span class="card-title-text">${escapeHtml(entry.name)}</span>
-          <span class="card-status-dot ${entry.health && entry.health.status === 'broken' ? 'is-broken' : 'is-online'}" title="${entry.health && entry.health.status === 'broken' ? 'Website unreachable or broken' : 'Website online'}"></span>
+        <div class="card-name" title="${safeName}">
+          ${titleHtml}
+          <span class="card-status-dot ${entry.health && entry.health.status === 'broken' ? 'is-broken' : 'is-online'}" aria-hidden="true" title="${entry.health && entry.health.status === 'broken' ? 'Website unreachable or broken' : 'Website online'}"></span>
         </div>
         <div class="card-url" title="${escapeHtml(entry.url)}">
           <span>${escapeHtml(domain)}</span>
-          <svg class="card-url-arrow" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
+          <svg class="card-url-arrow" aria-hidden="true" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
         </div>
       </div>
       ${pendingIcon ? `
@@ -326,10 +363,10 @@ export function renderCard(
           <span class="pending-badge">New Icon</span>
           <div class="pending-preview-row">
             <div class="card-icon new-icon-preview" title="New icon preview">
-              <img src="${escapeHtml(pendingIcon)}" alt="" decoding="async">
+              <img src="${escapeHtml(pendingIcon)}" alt="" decoding="async" draggable="false">
             </div>
-            <button type="button" class="btn-accept accept-icon-btn" title="Accept new icon">✓ Accept</button>
-            <button type="button" class="btn btn-ghost dismiss-icon-btn" title="Dismiss new icon">✕</button>
+            <button type="button" class="btn-accept accept-icon-btn" aria-label="Accept new icon for ${safeName}" title="Accept new icon"><span aria-hidden="true">✓</span> Accept</button>
+            <button type="button" class="btn btn-ghost dismiss-icon-btn" aria-label="Dismiss new icon for ${safeName}" title="Dismiss new icon"><span aria-hidden="true">✕</span></button>
           </div>
         </div>
       ` : ''}
@@ -337,7 +374,7 @@ export function renderCard(
     ${entry.description ? `<div class="card-description">${escapeHtml(entry.description)}</div>` : ''}
     ${entry.health && entry.health.status === 'broken' ? `
       <div class="card-health-pill broken" title="${escapeHtml(entry.health.error || 'Website unreachable or dead link')}">
-        ⚠️ Offline / Dead
+        <span aria-hidden="true">⚠️</span> Offline / Dead
       </div>
     ` : ''}
     <div class="card-meta">
@@ -349,29 +386,29 @@ export function renderCard(
         <div class="card-footer-left">
           <span class="meta-item meta-added-date" title="Added: ${formatDateFull(entry.dateAdded)}">Added ${timeAgo(entry.dateAdded)}</span>
           ${normalizeVisitCount(entry.visitCount) > 0 ? `
-            <span class="meta-dot"></span>
-            <span class="meta-item">${escapeHtml(String(normalizeVisitCount(entry.visitCount)))} visit${normalizeVisitCount(entry.visitCount) !== 1 ? 's' : ''}</span>
+            <span class="meta-dot" aria-hidden="true"></span>
+            <span class="meta-item meta-visit-count">${escapeHtml(String(normalizeVisitCount(entry.visitCount)))} visit${normalizeVisitCount(entry.visitCount) !== 1 ? 's' : ''}</span>
           ` : ''}
         </div>
         <div class="card-footer-right">
-          <button type="button" class="card-open-btn" title="Open ${escapeHtml(entry.name)} in new tab">
+          <button type="button" class="card-open-btn" aria-label="Open ${safeName} in new tab" title="Open ${safeName} in new tab">
             <span>Open</span>
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+            <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
           </button>
           <div class="card-actions">
-            <button class="btn btn-ghost refresh-btn" title="Check for updated icon">🔄</button>
-            <button class="btn btn-ghost edit-btn" title="Edit">✏️</button>
-            <button class="btn btn-danger delete-btn" title="Delete">🗑️</button>
+            <button type="button" class="btn btn-ghost refresh-btn" aria-label="Refresh icon for ${safeName}" title="Check for updated icon"><span aria-hidden="true">🔄</span></button>
+            <button type="button" class="btn btn-ghost edit-btn" aria-label="Edit ${safeName}" title="Edit"><span aria-hidden="true">✏️</span></button>
+            <button type="button" class="btn btn-danger delete-btn" aria-label="Delete ${safeName}" title="Delete"><span aria-hidden="true">🗑️</span></button>
           </div>
         </div>
       </div>
       ${inUserCollection ? `
         <div class="card-collection-bar">
-          <button type="button" class="card-visibility-switch ${entry.hiddenFromMain ? 'is-hidden' : ''}" role="switch" aria-checked="${!entry.hiddenFromMain}" title="${entry.hiddenFromMain ? 'Hidden from Main view — click to show in Main' : 'Visible in Main view — click to hide from Main'}">
-            <span class="vis-switch-track"><span class="vis-switch-thumb"></span></span>
+          <button type="button" class="card-visibility-switch ${entry.hiddenFromMain ? 'is-hidden' : ''}" role="switch" aria-checked="${!entry.hiddenFromMain}" aria-label="${entry.hiddenFromMain ? `Show ${safeName} in Main view` : `Hide ${safeName} from Main view`}" title="${entry.hiddenFromMain ? 'Hidden from Main view — click to show in Main' : 'Visible in Main view — click to hide from Main'}">
+            <span class="vis-switch-track" aria-hidden="true"><span class="vis-switch-thumb"></span></span>
             <span class="vis-switch-label">${entry.hiddenFromMain ? 'Hidden from Main' : 'In Main'}</span>
           </button>
-          <button type="button" class="card-remove-collection-btn" title="Remove from ${escapeHtml(activeCollection?.name || 'collection')} (keeps bookmark in library)">✕ Remove</button>
+          <button type="button" class="card-remove-collection-btn" aria-label="Remove ${safeName} from ${escapeHtml(activeCollection?.name || 'collection')}" title="Remove from ${escapeHtml(activeCollection?.name || 'collection')} (keeps bookmark in library)"><span aria-hidden="true">✕</span> Remove</button>
         </div>
       ` : ''}
     </div>
@@ -407,61 +444,67 @@ export function renderTableRow(
   if (pendingIcon) {
     row.classList.add('has-pending-icon');
   }
+  row.setAttribute('role', 'row');
+  const safeHref = sanitizeHttpUrl(entry.url);
+  const safeName = escapeHtml(entry.name);
+  const tableTitleHtml = safeHref
+    ? `<a class="bookmark-primary-link table-name" href="${escapeHtml(safeHref)}" target="_blank" rel="noopener noreferrer" draggable="false" title="${safeName}">${safeName}</a>`
+    : `<span class="table-name" title="${safeName}">${safeName}</span>`;
 
   row.innerHTML = `
-    <div class="table-cell-fav">
-      <button class="table-fav-btn ${entry.isFavorite ? 'active' : ''}" title="${entry.isFavorite ? 'Unpin from favorites' : 'Pin to favorites'}">
-        ${entry.isFavorite ? '★' : '☆'}
+    <div class="table-cell-fav" role="cell">
+      <button type="button" class="table-fav-btn ${entry.isFavorite ? 'active' : ''}" aria-pressed="${entry.isFavorite ? 'true' : 'false'}" aria-label="${entry.isFavorite ? `Unpin ${safeName} from favorites` : `Pin ${safeName} to favorites`}" title="${entry.isFavorite ? 'Unpin from favorites' : 'Pin to favorites'}">
+        <span aria-hidden="true">${entry.isFavorite ? '★' : '☆'}</span>
       </button>
     </div>
-    <div class="table-cell-icon">
-      <div class="table-icon-frame" title="${escapeHtml(entry.name)}">
+    <div class="table-cell-icon" role="cell">
+      <div class="table-icon-frame" title="${safeName}">
         ${iconSrc
-          ? `<img src="${escapeHtml(iconSrc)}" alt="" loading="lazy" decoding="async">`
-          : '<span style="font-size:12px;">🌐</span>'
+          ? `<img src="${escapeHtml(iconSrc)}" alt="" loading="lazy" decoding="async" draggable="false">`
+          : '<span style="font-size:12px;" aria-hidden="true">🌐</span>'
         }
       </div>
     </div>
-    <div class="table-cell-main">
+    <div class="table-cell-main" role="cell">
       <div class="table-main-content">
         <div class="table-title-row">
-          <span class="table-name" title="${escapeHtml(entry.name)}">${escapeHtml(entry.name)}</span>
-          ${entry.health && entry.health.status === 'broken' ? '<span class="table-broken-badge">⚠️ Offline</span>' : ''}
+          ${tableTitleHtml}
+          ${entry.health && entry.health.status === 'broken' ? '<span class="table-broken-badge"><span aria-hidden="true">⚠️</span> Offline</span>' : ''}
         </div>
         <span class="table-domain" title="${escapeHtml(entry.url)}">
           ${escapeHtml(domain)}
-          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
+          <svg aria-hidden="true" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
         </span>
       </div>
       ${pendingIcon ? `
         <div class="table-pending-pill" title="New icon proposed">
           <span class="pending-badge">New Icon</span>
           <div class="table-new-icon-preview" title="New icon preview">
-            <img src="${escapeHtml(pendingIcon)}" alt="" decoding="async">
+            <img src="${escapeHtml(pendingIcon)}" alt="" decoding="async" draggable="false">
           </div>
-          <button type="button" class="btn-accept accept-icon-btn table-accept-btn" title="Accept new icon">✓ Accept</button>
-          <button type="button" class="btn btn-ghost dismiss-icon-btn table-dismiss-btn" title="Dismiss new icon">✕</button>
+          <button type="button" class="btn-accept accept-icon-btn table-accept-btn" aria-label="Accept new icon for ${safeName}" title="Accept new icon"><span aria-hidden="true">✓</span> Accept</button>
+          <button type="button" class="btn btn-ghost dismiss-icon-btn table-dismiss-btn" aria-label="Dismiss new icon for ${safeName}" title="Dismiss new icon"><span aria-hidden="true">✕</span></button>
         </div>
       ` : ''}
     </div>
-    <div class="table-cell-tags">
+    <div class="table-cell-tags" role="cell">
       ${renderCollectionChipsHtml(entryFolders, Boolean(entry.hiddenFromMain) && !inUserCollection)}
       ${(entry.categories || []).map(cat => `<span class="tag" ${getCategoryTagStyle(cat, isDark)}>${escapeHtml(cat)}</span>`).join('')}
     </div>
-    <div class="table-cell-visits">
+    <div class="table-cell-visits" role="cell">
       ${normalizeVisitCount(entry.visitCount) > 0 ? `${escapeHtml(String(normalizeVisitCount(entry.visitCount)))} visit${normalizeVisitCount(entry.visitCount) !== 1 ? 's' : ''}` : '—'}
     </div>
-    <div class="table-cell-date" title="Added: ${formatDateFull(entry.dateAdded)}">
+    <div class="table-cell-date" role="cell" title="Added: ${formatDateFull(entry.dateAdded)}">
       ${timeAgo(entry.dateAdded)}
     </div>
-    <div class="table-cell-actions">
+    <div class="table-cell-actions" role="cell">
       ${inUserCollection ? `
-        <button class="table-action-btn toggle-hidden-btn ${entry.hiddenFromMain ? 'is-hidden' : ''}" title="${entry.hiddenFromMain ? 'Hidden from Main — click to show in Main' : 'Visible in Main — click to hide from Main'}">${entry.hiddenFromMain ? '🙈' : '👁️'}</button>
-        <button class="table-action-btn remove-collection-btn" title="Remove from ${escapeHtml(activeCollection?.name || 'collection')}">✕</button>
+        <button type="button" class="table-action-btn toggle-hidden-btn ${entry.hiddenFromMain ? 'is-hidden' : ''}" aria-pressed="${entry.hiddenFromMain ? 'true' : 'false'}" aria-label="${entry.hiddenFromMain ? `Show ${safeName} in Main view` : `Hide ${safeName} from Main view`}" title="${entry.hiddenFromMain ? 'Hidden from Main — click to show in Main' : 'Visible in Main — click to hide from Main'}"><span aria-hidden="true">${entry.hiddenFromMain ? '🙈' : '👁️'}</span></button>
+        <button type="button" class="table-action-btn remove-collection-btn" aria-label="Remove ${safeName} from ${escapeHtml(activeCollection?.name || 'collection')}" title="Remove from ${escapeHtml(activeCollection?.name || 'collection')}"><span aria-hidden="true">✕</span></button>
       ` : ''}
-      <button class="table-action-btn refresh-btn" title="Refresh icon">🔄</button>
-      <button class="table-action-btn edit-btn" title="Edit">✏️</button>
-      <button class="table-action-btn delete-btn" title="Delete">🗑️</button>
+      <button type="button" class="table-action-btn refresh-btn" aria-label="Refresh icon for ${safeName}" title="Refresh icon"><span aria-hidden="true">🔄</span></button>
+      <button type="button" class="table-action-btn edit-btn" aria-label="Edit ${safeName}" title="Edit"><span aria-hidden="true">✏️</span></button>
+      <button type="button" class="table-action-btn delete-btn" aria-label="Delete ${safeName}" title="Delete"><span aria-hidden="true">🗑️</span></button>
     </div>
   `;
 
@@ -488,37 +531,42 @@ export function renderIconCard(
     ? (folderMap ? folderMap.get(state.activeFolderId) : state.folders.find(f => f.id === state.activeFolderId)) || null
     : null;
   const iconSrc = entry.icon || (entry as any).iconUrl || '';
+  const safeHref = sanitizeHttpUrl(entry.url);
+  const safeName = escapeHtml(entry.name);
   const folderDotsHtml = entryFolders
     .slice(0, 3)
     .map(
       f =>
-        `<span class="icon-card-folder-dot" style="background: ${escapeHtml(f.color || 'var(--accent)')};" title="Collection: ${escapeHtml(f.name)}"></span>`
+        `<span class="icon-card-folder-dot" aria-hidden="true" style="background: ${escapeHtml(f.color || 'var(--accent)')};" title="Collection: ${escapeHtml(f.name)}"></span>`
     )
     .join('');
+  const iconTitleHtml = safeHref
+    ? `<a class="bookmark-primary-link icon-card-link" href="${escapeHtml(safeHref)}" target="_blank" rel="noopener noreferrer" draggable="false">${safeName}</a>`
+    : `<span>${safeName}</span>`;
 
   card.innerHTML = `
     <div class="icon-card-header">
       <div class="icon-card-actions">
         ${inUserCollection ? `
-          <button class="icon-card-action-btn toggle-hidden-btn ${entry.hiddenFromMain ? 'is-hidden' : ''}" title="${entry.hiddenFromMain ? 'Hidden from Main — click to show in Main' : 'Visible in Main — click to hide from Main'}">${entry.hiddenFromMain ? '🙈' : '👁️'}</button>
-          <button class="icon-card-action-btn remove-collection-btn" title="Remove from ${escapeHtml(activeCollection?.name || 'collection')}">✕</button>
+          <button type="button" class="icon-card-action-btn toggle-hidden-btn ${entry.hiddenFromMain ? 'is-hidden' : ''}" aria-pressed="${entry.hiddenFromMain ? 'true' : 'false'}" aria-label="${entry.hiddenFromMain ? `Show ${safeName} in Main view` : `Hide ${safeName} from Main view`}" title="${entry.hiddenFromMain ? 'Hidden from Main — click to show in Main' : 'Visible in Main — click to hide from Main'}"><span aria-hidden="true">${entry.hiddenFromMain ? '🙈' : '👁️'}</span></button>
+          <button type="button" class="icon-card-action-btn remove-collection-btn" aria-label="Remove ${safeName} from ${escapeHtml(activeCollection?.name || 'collection')}" title="Remove from ${escapeHtml(activeCollection?.name || 'collection')}"><span aria-hidden="true">✕</span></button>
         ` : ''}
-        <button class="icon-card-action-btn edit-btn" title="Edit">✏️</button>
-        <button class="icon-card-action-btn delete-btn" title="Delete">🗑️</button>
+        <button type="button" class="icon-card-action-btn edit-btn" aria-label="Edit ${safeName}" title="Edit"><span aria-hidden="true">✏️</span></button>
+        <button type="button" class="icon-card-action-btn delete-btn" aria-label="Delete ${safeName}" title="Delete"><span aria-hidden="true">🗑️</span></button>
       </div>
-      <button class="icon-card-fav ${entry.isFavorite ? 'active' : ''}" title="${entry.isFavorite ? 'Unpin from favorites' : 'Pin to favorites'}">
-        ${entry.isFavorite ? '★' : '☆'}
+      <button type="button" class="icon-card-fav ${entry.isFavorite ? 'active' : ''}" aria-pressed="${entry.isFavorite ? 'true' : 'false'}" aria-label="${entry.isFavorite ? `Unpin ${safeName} from favorites` : `Pin ${safeName} to favorites`}" title="${entry.isFavorite ? 'Unpin from favorites' : 'Pin to favorites'}">
+        <span aria-hidden="true">${entry.isFavorite ? '★' : '☆'}</span>
       </button>
     </div>
     <div class="icon-card-frame">
       ${iconSrc
-        ? `<img src="${escapeHtml(iconSrc)}" alt="" loading="lazy" decoding="async">`
-        : '<span style="font-size:20px;">🌐</span>'
+        ? `<img src="${escapeHtml(iconSrc)}" alt="" loading="lazy" decoding="async" draggable="false">`
+        : '<span style="font-size:20px;" aria-hidden="true">🌐</span>'
       }
     </div>
-    <div class="icon-card-name" title="${escapeHtml(entry.name)}${entry.hiddenFromMain ? ' (Hidden from Main)' : ''}">
+    <div class="icon-card-name" title="${safeName}${entry.hiddenFromMain ? ' (Hidden from Main)' : ''}">
       ${folderDotsHtml}
-      <span>${escapeHtml(entry.name)}</span>
+      ${iconTitleHtml}
     </div>
   `;
 
@@ -682,6 +730,15 @@ export function renderCardsOnly(): void {
   const mode = state.currentViewMode;
   grid.style.display = mode === 'table' ? 'flex' : 'grid';
   grid.className = 'grid view-' + mode;
+  if (mode === 'table') {
+    if (typeof grid.setAttribute === 'function') {
+      grid.setAttribute('role', 'table');
+      grid.setAttribute('aria-label', 'Bookmarks');
+    }
+  } else if (typeof grid.removeAttribute === 'function') {
+    grid.removeAttribute('role');
+    grid.removeAttribute('aria-label');
+  }
   emptyState.style.display = 'none';
 
   grid.innerHTML = '';
@@ -740,14 +797,15 @@ export function renderCardsOnly(): void {
   if (mode === 'table') {
     const headerRow = document.createElement('div');
     headerRow.className = 'table-header-row';
+    headerRow.setAttribute('role', 'row');
     headerRow.innerHTML = `
-      <span class="th-fav"></span>
-      <span class="th-icon"></span>
-      <span class="th-name">Website</span>
-      <span class="th-tags">Collections & Categories</span>
-      <span class="th-visits">Visits</span>
-      <span class="th-date">Added</span>
-      <span class="th-actions" style="text-align: right;">Actions</span>
+      <span class="th-fav" role="columnheader"><span class="sr-only">Favorite</span></span>
+      <span class="th-icon" role="columnheader"><span class="sr-only">Icon</span></span>
+      <span class="th-name" role="columnheader">Website</span>
+      <span class="th-tags" role="columnheader">Collections &amp; Categories</span>
+      <span class="th-visits" role="columnheader">Visits</span>
+      <span class="th-date" role="columnheader">Added</span>
+      <span class="th-actions" role="columnheader" style="text-align: right;">Actions</span>
     `;
     firstFragment.appendChild(headerRow);
   }

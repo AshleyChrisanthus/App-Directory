@@ -627,19 +627,26 @@ export function removeEntryFromCollection(
   }
 }
 
-export function visitEntry(id: string, onUpdate?: () => void): void {
+export function recordBookmarkVisit(id: string, onUpdate?: () => void): string | null {
   const diskList = getLatestStoredEntries();
   const entry = diskList.find(e => e.id === id);
-  if (!entry) return;
+  if (!entry) return null;
   const safeUrl = sanitizeHttpUrl(entry.url);
   if (!safeUrl) {
     showToast('Blocked unsafe URL scheme (only http:// and https:// are allowed).');
-    return;
+    return null;
   }
   entry.visitCount = normalizeVisitCount(entry.visitCount) + 1;
   entry.lastVisited = new Date().toISOString();
   (entry as any).dateModified = new Date().toISOString();
   saveEntry(entry);
+  if (onUpdate) onUpdate();
+  return safeUrl;
+}
+
+export function visitEntry(id: string, onUpdate?: () => void): void {
+  const safeUrl = recordBookmarkVisit(id);
+  if (!safeUrl) return;
   window.open(safeUrl, '_blank', 'noopener,noreferrer');
   if (onUpdate) onUpdate();
 }
