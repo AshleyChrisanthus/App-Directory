@@ -84,7 +84,9 @@ export function applyCustomThemeProperties(colorsObj: Record<string, string>): v
     root.style.setProperty('--input-bg', colorsObj['--bg-primary']);
   }
   if (colorsObj['--border-light']) {
-    root.style.setProperty('--input-border', colorsObj['--border-light']);
+    if (!colorsObj['--input-border']) {
+      root.style.setProperty('--input-border', colorsObj['--border-light']);
+    }
     root.style.setProperty('--card-border', colorsObj['--border-light']);
   }
 }
@@ -103,9 +105,17 @@ export function clearCustomThemeProperties(): void {
     '--bg-hover',
     '--text-primary',
     '--text-secondary',
+    '--text-tertiary',
+    '--border',
     '--border-light',
     '--accent',
     '--accent-hover',
+    '--accent-fg',
+    '--accent-text',
+    '--on-accent',
+    '--on-success',
+    '--focus-ring',
+    '--focus-ring-offset',
     '--tag-bg',
     '--tag-text'
   ].forEach(prop => root.style.removeProperty(prop));

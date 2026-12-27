@@ -9,6 +9,7 @@ import {
   getTimeOfDayLabel,
   loadCachedWeather,
   loadResponsiveUiConfig,
+  prefersReducedMotion,
   reverseGeocodeLocation,
   saveResponsiveUiConfig,
   searchLocations,
@@ -96,6 +97,22 @@ class ResponsiveUiController {
           this.renderWeatherPill();
         }
       });
+      if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+        const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+        const onMotionChange = () => {
+          if (this.isActive) {
+            this.renderAtmosphere();
+          }
+          if (this.settingsContainerId) {
+            this.renderSettingsPanel(this.settingsContainerId);
+          }
+        };
+        if (typeof mq.addEventListener === 'function') {
+          mq.addEventListener('change', onMotionChange);
+        } else if (typeof (mq as MediaQueryList).addListener === 'function') {
+          (mq as MediaQueryList).addListener(onMotionChange);
+        }
+      }
     }
   }
 
@@ -572,7 +589,7 @@ class ResponsiveUiController {
     const isRain = (code >= 51 && code <= 67) || (code >= 80 && code <= 82) || code >= 95;
     const isSnow = (code >= 71 && code <= 77) || code === 85 || code === 86;
     const isStorm = code >= 95;
-    const fx = this.config.weatherEffects;
+    const fx = this.config.weatherEffects && !prefersReducedMotion();
 
     const starsHtml =
       fx && timeOfDay === 'night' && !isRain && !isOvercast
